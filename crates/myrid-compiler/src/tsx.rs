@@ -1,20 +1,30 @@
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    Declaration, Expression, Function, JSXAttributeItem, JSXAttributeName, JSXAttributeValue,
-    JSXChild, JSXElement, JSXElementName, Statement,
+    BindingPattern, Declaration, Expression, Function, ImportDeclaration,
+    ImportDeclarationSpecifier, ImportOrExportKind, JSXAttributeItem, JSXAttributeName,
+    JSXAttributeValue, JSXChild, JSXElement, JSXElementName, ModuleExportName, Statement,
+    VariableDeclarationKind,
 };
 use oxc_codegen::Codegen;
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::xml_entities::decode_entities;
+use std::collections::HashSet;
 
 use crate::{MyridError, error::source_location};
+
+/// JavaScript emitted for one entry module.
+#[derive(Debug)]
+pub(crate) struct CompiledModule {
+    pub(crate) javascript: String,
+    pub(crate) needs_runtime: bool,
+}
 
 /// Parse and lower the supported TSX component shape to ordinary browser JavaScript.
 pub(crate) fn compile_tsx(
     source_path: &std::path::Path,
     source: &str,
-) -> Result<String, MyridError> {
+) -> Result<CompiledModule, MyridError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
     if let Some(diagnostic) = parsed.diagnostics.first() {
@@ -36,49 +46,80 @@ pub(crate) fn compile_tsx(
         ));
     }
 
-    let function = match parsed.program.body.as_slice() {
-        [Statement::FunctionDeclaration(function)] => function.as_ref(),
-        [Statement::ExportDeclaration(export)] => match &export.declaration {
-            Declaration::FunctionDeclaration(function) => function.as_ref(),
+    let mut function = None;
+    let mut runtime_imports = Vec::new();
+    let mut used_names = HashSet::new();
+    for statement in &parsed.program.body {
+        match statement {
+            Statement::ImportDeclaration(import) => {
+                let names = validate_runtime_import(source_path, source, import)?;
+                for (_, local) in &names {
+                    if matches!(local.as_str(), "App" | "document" | "Error" | "String") {
+                        return Err(source_error(
+                            source_path,
+                            source,
+                            import.span.start as usize,
+                            format!(
+                                "runtime import alias `{local}` conflicts with a component or generated browser global"
+                            ),
+                        ));
+                    }
+                    if !used_names.insert(local.clone()) {
+                        return Err(source_error(
+                            source_path,
+                            source,
+                            import.span.start as usize,
+                            format!("duplicate local binding `{local}` is not supported"),
+                        ));
+                    }
+                }
+                runtime_imports.push(names);
+            }
+            Statement::FunctionDeclaration(candidate) => {
+                set_component(&mut function, candidate.as_ref(), source_path, source)?;
+            }
+            Statement::ExportDeclaration(export) => {
+                let Declaration::FunctionDeclaration(candidate) = &export.declaration else {
+                    return Err(source_error(
+                        source_path,
+                        source,
+                        export.span.start as usize,
+                        "the only non-import top-level statement must be the App function",
+                    ));
+                };
+                set_component(&mut function, candidate.as_ref(), source_path, source)?;
+            }
+            Statement::ExportDefaultDeclaration(export) => {
+                let oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(candidate) =
+                    &export.declaration
+                else {
+                    return Err(source_error(
+                        source_path,
+                        source,
+                        export.span.start as usize,
+                        "the default export must be a function component",
+                    ));
+                };
+                set_component(&mut function, candidate.as_ref(), source_path, source)?;
+            }
             _ => {
                 return Err(source_error(
                     source_path,
                     source,
-                    export.span.start as usize,
-                    "the only top-level statement must be a function component",
+                    statement.span().start as usize,
+                    "only named `@myrid/runtime` imports and one App function are supported at the top level",
                 ));
             }
-        },
-        [Statement::ExportDefaultDeclaration(export)] => {
-            let oxc_ast::ast::ExportDefaultDeclarationKind::FunctionDeclaration(function) =
-                &export.declaration
-            else {
-                return Err(source_error(
-                    source_path,
-                    source,
-                    export.span.start as usize,
-                    "the default export must be a function component",
-                ));
-            };
-            function.as_ref()
         }
-        [] => {
-            return Err(source_error(
-                source_path,
-                source,
-                0,
-                "expected one function component",
-            ));
-        }
-        [statement, ..] => {
-            return Err(source_error(
-                source_path,
-                source,
-                statement.span().start as usize,
-                "the source must contain exactly one function component",
-            ));
-        }
-    };
+    }
+    let function = function.ok_or_else(|| {
+        source_error(
+            source_path,
+            source,
+            0,
+            "expected one function component named `App`",
+        )
+    })?;
 
     validate_component(source_path, source, function)?;
     let body = function.body.as_ref().ok_or_else(|| {
@@ -89,14 +130,90 @@ pub(crate) fn compile_tsx(
             "the component must have a function body",
         )
     })?;
-    let [Statement::ReturnStatement(return_statement)] = body.statements.as_slice() else {
+    if !body.directives.is_empty() {
+        return Err(source_error(
+            source_path,
+            source,
+            body.directives[0].span.start as usize,
+            "function directives are not supported in this milestone",
+        ));
+    }
+    let Some((last_statement, declarations)) = body.statements.split_last() else {
         return Err(source_error(
             source_path,
             source,
             body.span.start as usize,
-            "the component body must contain exactly one return statement",
+            "the component body must end with one return statement",
         ));
     };
+    let Statement::ReturnStatement(return_statement) = last_statement else {
+        return Err(source_error(
+            source_path,
+            source,
+            last_statement.span().start as usize,
+            "the component body must end with one return statement",
+        ));
+    };
+    let mut declaration_names = HashSet::new();
+    for statement in declarations {
+        let Statement::VariableDeclaration(declaration) = statement else {
+            return Err(source_error(
+                source_path,
+                source,
+                statement.span().start as usize,
+                "only local `const` declarations may precede the return statement",
+            ));
+        };
+        if declaration.kind != VariableDeclarationKind::Const || declaration.declarations.len() != 1
+        {
+            return Err(source_error(
+                source_path,
+                source,
+                declaration.span.start as usize,
+                "use one initialized local `const` declaration per statement",
+            ));
+        }
+        let declarator = &declaration.declarations[0];
+        let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
+            return Err(source_error(
+                source_path,
+                source,
+                declarator.id.span().start as usize,
+                "destructured local declarations are not supported",
+            ));
+        };
+        if declarator.type_annotation.is_some() || declarator.definite {
+            return Err(source_error(
+                source_path,
+                source,
+                declarator.span.start as usize,
+                "local TypeScript annotations are not lowered; use JavaScript syntax",
+            ));
+        }
+        if !declaration_names.insert(identifier.name.to_string())
+            || used_names.contains(identifier.name.as_str())
+        {
+            return Err(source_error(
+                source_path,
+                source,
+                identifier.span.start as usize,
+                format!(
+                    "duplicate local binding `{}` is not supported",
+                    identifier.name
+                ),
+            ));
+        }
+        used_names.insert(identifier.name.to_string());
+        let Some(initializer) = declarator.init.as_ref() else {
+            return Err(source_error(
+                source_path,
+                source,
+                declarator.span.start as usize,
+                "local `const` declarations require an initializer",
+            ));
+        };
+        ensure_javascript_expression(source_path, source, initializer)?;
+    }
     let Some(root_element) = return_statement
         .argument
         .as_ref()
@@ -110,23 +227,199 @@ pub(crate) fn compile_tsx(
         ));
     };
 
+    let imported_effect = runtime_imports
+        .iter()
+        .flatten()
+        .find(|(imported, _)| imported == "effect")
+        .map(|(_, local)| local.clone());
+    let has_imported_effect = imported_effect.is_some();
+    let effect_name = imported_effect
+        .clone()
+        .unwrap_or_else(|| unique_name("__myridEffect", &mut used_names));
+    let component_name = unique_name("__myridApp", &mut used_names);
+    let document_name = unique_name("__myridDocument", &mut used_names);
+    let error_name = unique_name("__myridError", &mut used_names);
+    let string_name = unique_name("__myridString", &mut used_names);
     let mut emitter = Emitter {
         source_path,
         source,
         output: String::new(),
         next_id: 0,
+        used_names,
+        effect_name: effect_name.clone(),
+        document_name: document_name.clone(),
+        string_name: string_name.clone(),
+        needs_runtime: !runtime_imports.is_empty(),
+        needs_effect: false,
     };
-    emitter.output.push_str(
-        "const target = document.querySelector(\"#app\");\n\
-         if (target === null) {\n\
-           throw new Error(\"Myrid could not find the #app mount element.\");\n\
-         }\n",
-    );
-    let root = emitter.emit_element(root_element)?;
     emitter
         .output
-        .push_str(&format!("target.replaceChildren({root});\n"));
-    Ok(emitter.output)
+        .push_str(&format!("function {component_name}() {{\n"));
+    for statement in declarations {
+        let Statement::VariableDeclaration(declaration) = statement else {
+            unreachable!("declarations were validated above");
+        };
+        let declarator = &declaration.declarations[0];
+        let BindingPattern::BindingIdentifier(identifier) = &declarator.id else {
+            unreachable!("binding was validated above");
+        };
+        emitter.output.push_str("const ");
+        emitter.output.push_str(identifier.name.as_str());
+        emitter.output.push_str(" = ");
+        emitter.push_expression(declarator.init.as_ref().expect("initializer was validated"));
+        emitter.output.push_str(";\n");
+    }
+    let target_name = emitter.next_name("target");
+    emitter.output.push_str(&format!(
+        "const {target_name} = {document_name}.querySelector(\"#app\");\n\
+         if ({target_name} === null) {{\n\
+           throw new {error_name}(\"Myrid could not find the #app mount element.\");\n\
+         }}\n"
+    ));
+    let root = emitter.emit_element(root_element)?;
+    emitter.output.push_str(&format!(
+        "{target_name}.replaceChildren({root});\n}}\n{component_name}();\n"
+    ));
+
+    let mut javascript = String::new();
+    for names in &runtime_imports {
+        javascript.push_str("import { ");
+        for (index, (imported, local)) in names.iter().enumerate() {
+            if index > 0 {
+                javascript.push_str(", ");
+            }
+            javascript.push_str(imported);
+            if imported != local {
+                javascript.push_str(" as ");
+                javascript.push_str(local);
+            }
+        }
+        javascript.push_str(" } from \"./runtime.js\";\n");
+    }
+    if emitter.needs_effect && !has_imported_effect {
+        javascript.push_str(&format!(
+            "import {{ effect as {effect_name} }} from \"./runtime.js\";\n"
+        ));
+    }
+    javascript.push_str(&format!(
+        "const {document_name} = document;\nconst {error_name} = Error;\n"
+    ));
+    if emitter.needs_effect {
+        javascript.push_str(&format!("const {string_name} = String;\n"));
+    }
+    javascript.push_str(&emitter.output);
+    Ok(CompiledModule {
+        javascript,
+        needs_runtime: emitter.needs_runtime,
+    })
+}
+
+fn set_component<'a>(
+    current: &mut Option<&'a Function<'a>>,
+    candidate: &'a Function<'a>,
+    source_path: &std::path::Path,
+    source: &str,
+) -> Result<(), MyridError> {
+    if current.is_some() {
+        return Err(source_error(
+            source_path,
+            source,
+            candidate.span.start as usize,
+            "the source must contain exactly one function component",
+        ));
+    }
+    *current = Some(candidate);
+    Ok(())
+}
+
+fn validate_runtime_import(
+    source_path: &std::path::Path,
+    source: &str,
+    import: &ImportDeclaration<'_>,
+) -> Result<Vec<(String, String)>, MyridError> {
+    if import.source.value.display().to_string() != "@myrid/runtime" {
+        return Err(source_error(
+            source_path,
+            source,
+            import.source.span.start as usize,
+            "only imports from `@myrid/runtime` are supported in this milestone",
+        ));
+    }
+    if import.import_kind != ImportOrExportKind::Value
+        || import.phase.is_some()
+        || import.with_clause.is_some()
+    {
+        return Err(source_error(
+            source_path,
+            source,
+            import.span.start as usize,
+            "type-only, phased, and attributed imports are not supported",
+        ));
+    }
+    let Some(specifiers) = &import.specifiers else {
+        return Err(source_error(
+            source_path,
+            source,
+            import.span.start as usize,
+            "side-effect imports are not supported; import a named runtime export",
+        ));
+    };
+    if specifiers.is_empty() {
+        return Err(source_error(
+            source_path,
+            source,
+            import.span.start as usize,
+            "empty imports are not supported; import a named runtime export",
+        ));
+    }
+    let mut names = Vec::with_capacity(specifiers.len());
+    for specifier in specifiers {
+        let ImportDeclarationSpecifier::ImportSpecifier(specifier) = specifier else {
+            return Err(source_error(
+                source_path,
+                source,
+                specifier.span().start as usize,
+                "only named imports from `@myrid/runtime` are supported",
+            ));
+        };
+        if specifier.import_kind != ImportOrExportKind::Value {
+            return Err(source_error(
+                source_path,
+                source,
+                specifier.span.start as usize,
+                "type-only runtime imports are not supported",
+            ));
+        }
+        let ModuleExportName::IdentifierName(imported) = &specifier.imported else {
+            return Err(source_error(
+                source_path,
+                source,
+                specifier.imported.span().start as usize,
+                "runtime exports must use identifier names",
+            ));
+        };
+        let imported_name = imported.name.to_string();
+        if !matches!(imported_name.as_str(), "signal" | "effect" | "onCleanup") {
+            return Err(source_error(
+                source_path,
+                source,
+                specifier.imported.span().start as usize,
+                format!("`{imported_name}` is not an exported Myrid runtime API"),
+            ));
+        }
+        names.push((imported_name, specifier.local.name.to_string()));
+    }
+    Ok(names)
+}
+
+fn unique_name(prefix: &str, used_names: &mut HashSet<String>) -> String {
+    let mut candidate = prefix.to_owned();
+    let mut suffix = 0usize;
+    while !used_names.insert(candidate.clone()) {
+        suffix += 1;
+        candidate = format!("{prefix}{suffix}");
+    }
+    candidate
 }
 
 fn root_jsx_element<'expression, 'arena>(
@@ -182,6 +475,12 @@ struct Emitter<'a> {
     source: &'a str,
     output: String,
     next_id: usize,
+    used_names: HashSet<String>,
+    effect_name: String,
+    document_name: String,
+    string_name: String,
+    needs_runtime: bool,
+    needs_effect: bool,
 }
 
 impl Emitter<'_> {
@@ -204,7 +503,8 @@ impl Emitter<'_> {
 
         let element_name = self.next_name("element");
         self.output.push_str(&format!(
-            "const {element_name} = document.createElement({});\n",
+            "const {element_name} = {}.createElement({});\n",
+            self.document_name,
             js_string(tag)
         ));
 
@@ -284,7 +584,8 @@ impl Emitter<'_> {
                         )
                     })?;
                     self.output.push_str(&format!(
-                        "const {text_name} = document.createTextNode({});\n",
+                        "const {text_name} = {}.createTextNode({});\n",
+                        self.document_name,
                         js_string(&decoded)
                     ));
                     self.output
@@ -301,12 +602,19 @@ impl Emitter<'_> {
                         self.ensure_javascript_expression(expression)?;
                         let text_name = self.next_name("text");
                         self.output.push_str(&format!(
-                            "const {text_name} = document.createTextNode(String("
+                            "const {text_name} = {}.createTextNode(\"\");\n",
+                            self.document_name
                         ));
-                        self.push_expression(expression);
-                        self.output.push_str("));\n");
                         self.output
                             .push_str(&format!("{element_name}.appendChild({text_name});\n"));
+                        self.output.push_str(&format!(
+                            "{}(() => {{ {text_name}.data = {}((",
+                            self.effect_name, self.string_name
+                        ));
+                        self.push_expression(expression);
+                        self.output.push_str(")); });\n");
+                        self.needs_runtime = true;
+                        self.needs_effect = true;
                     }
                 }
                 JSXChild::Fragment(fragment) => {
@@ -328,26 +636,7 @@ impl Emitter<'_> {
     }
 
     fn ensure_javascript_expression(&self, expression: &Expression<'_>) -> Result<(), MyridError> {
-        let span = expression.span();
-        let expression_text = self
-            .source
-            .get(span.start as usize..span.end as usize)
-            .ok_or_else(|| {
-                self.error(
-                    span.start as usize,
-                    "could not read the JavaScript expression from the source",
-                )
-            })?;
-        let wrapped = format!("({expression_text})");
-        let allocator = Allocator::default();
-        let parsed = Parser::new(&allocator, &wrapped, SourceType::mjs()).parse();
-        if !parsed.diagnostics.is_empty() || parsed.fatal_error {
-            return Err(self.error(
-                span.start as usize,
-                "expression must use JavaScript syntax; TypeScript-only expressions are not lowered yet",
-            ));
-        }
-        Ok(())
+        ensure_javascript_expression(self.source_path, self.source, expression)
     }
 
     fn push_expression(&mut self, expression: &Expression<'_>) {
@@ -357,14 +646,48 @@ impl Emitter<'_> {
     }
 
     fn next_name(&mut self, prefix: &str) -> String {
-        let name = format!("{prefix}{}", self.next_id);
-        self.next_id += 1;
-        name
+        loop {
+            let name = format!("{prefix}{}", self.next_id);
+            self.next_id += 1;
+            if self.used_names.insert(name.clone()) {
+                return name;
+            }
+        }
     }
 
     fn error(&self, offset: usize, message: impl Into<String>) -> MyridError {
         source_error(self.source_path, self.source, offset, message)
     }
+}
+
+fn ensure_javascript_expression(
+    source_path: &std::path::Path,
+    source: &str,
+    expression: &Expression<'_>,
+) -> Result<(), MyridError> {
+    let span = expression.span();
+    let expression_text = source
+        .get(span.start as usize..span.end as usize)
+        .ok_or_else(|| {
+            source_error(
+                source_path,
+                source,
+                span.start as usize,
+                "could not read the JavaScript expression from the source",
+            )
+        })?;
+    let wrapped = format!("({expression_text})");
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, &wrapped, SourceType::mjs()).parse();
+    if !parsed.diagnostics.is_empty() || parsed.fatal_error {
+        return Err(source_error(
+            source_path,
+            source,
+            span.start as usize,
+            "expression must use JavaScript syntax; TypeScript-only expressions are not lowered yet",
+        ));
+    }
+    Ok(())
 }
 
 fn js_string(value: &str) -> String {
@@ -401,10 +724,12 @@ mod tests {
     #[test]
     fn lowers_intrinsic_elements_expressions_and_click_events() {
         let source = "function App() { return <main><h1>Hello</h1><button onClick={() => alert(\"hi\")}>{1 + 2}</button></main>; }";
-        let output = compile_tsx(Path::new("src/main.tsx"), source).expect("compile supported TSX");
+        let output = compile_tsx(Path::new("src/main.tsx"), source)
+            .expect("compile supported TSX")
+            .javascript;
 
-        assert!(output.contains("document.createElement(\"main\")"));
-        assert!(output.contains("document.createTextNode(String(1 + 2))"));
+        assert!(output.contains("__myridDocument.createElement(\"main\")"));
+        assert!(output.contains(".data = __myridString((1 + 2))"));
         assert!(output.contains("addEventListener(\"click\", () => alert(\"hi\"))"));
         for forbidden in ["React", "require(", "process.", "Buffer", "node:"] {
             assert!(
@@ -417,7 +742,9 @@ mod tests {
     #[test]
     fn decodes_xml_entities_in_text_and_attributes() {
         let source = "function App() { return <p title=\"Tom &amp; Jerry\">Rock &amp; roll</p>; }";
-        let output = compile_tsx(Path::new("src/main.tsx"), source).expect("compile entity input");
+        let output = compile_tsx(Path::new("src/main.tsx"), source)
+            .expect("compile entity input")
+            .javascript;
 
         assert!(output.contains("setAttribute(\"title\", \"Tom & Jerry\")"));
         assert!(output.contains("createTextNode(\"Rock & roll\")"));
@@ -454,5 +781,78 @@ mod tests {
         let source = "function App(this: Window) { return <main />; }";
         let error = compile_tsx(Path::new("src/main.tsx"), source).expect_err("typed this fails");
         assert!(error.to_string().contains("no parameters"));
+    }
+
+    #[test]
+    fn lowers_named_runtime_imports_local_constants_and_reactive_children() {
+        let source = "import { signal as state } from '@myrid/runtime';\nfunction App() { const count = state(0); const suffix = '!'; return <p>{count.get()}{suffix}</p>; }";
+        let compiled = compile_tsx(Path::new("src/main.tsx"), source)
+            .expect("compile the supported reactive component");
+
+        assert!(compiled.needs_runtime);
+        assert!(
+            compiled
+                .javascript
+                .contains("import { signal as state } from \"./runtime.js\";")
+        );
+        assert!(compiled.javascript.contains("const count = state(0);"));
+        assert!(compiled.javascript.contains("const suffix ="));
+        assert!(
+            compiled
+                .javascript
+                .contains("import { effect as __myridEffect } from \"./runtime.js\";")
+        );
+        assert!(
+            compiled
+                .javascript
+                .contains("__myridEffect(() => { text2.data = __myridString((count.get())); });"),
+            "generated JavaScript:\n{}",
+            compiled.javascript
+        );
+        assert!(compiled.javascript.contains("element1.appendChild(text2);"));
+    }
+
+    #[test]
+    fn rejects_non_runtime_imports_with_a_source_location() {
+        let source = "import { useState } from 'react';\nfunction App() { return <main />; }";
+        let error = compile_tsx(Path::new("src/main.tsx"), source)
+            .expect_err("third-party imports are outside this milestone");
+        assert!(error.to_string().starts_with("src/main.tsx:1:"));
+        assert!(
+            error
+                .to_string()
+                .contains("only imports from `@myrid/runtime`")
+        );
+    }
+
+    #[test]
+    fn rejects_runtime_import_aliases_that_collide_with_browser_globals() {
+        let source = "import { signal as document } from '@myrid/runtime';\nfunction App() { return <main />; }";
+        let error = compile_tsx(Path::new("src/main.tsx"), source)
+            .expect_err("runtime aliases must not shadow generated DOM access");
+        assert!(error.to_string().starts_with("src/main.tsx:1:"));
+        assert!(error.to_string().contains("conflicts with a component"));
+    }
+
+    #[test]
+    fn rejects_destructured_local_constants_with_a_source_location() {
+        let source = "function App() { const { count } = { count: 0 }; return <p>{count}</p>; }";
+        let error = compile_tsx(Path::new("src/main.tsx"), source)
+            .expect_err("destructuring is not part of the supported subset");
+        assert!(error.to_string().starts_with("src/main.tsx:1:"));
+        assert!(
+            error
+                .to_string()
+                .contains("destructured local declarations")
+        );
+    }
+
+    #[test]
+    fn rejects_typed_local_constants_with_a_source_location() {
+        let source = "function App() { const count: number = 0; return <p>{count}</p>; }";
+        let error = compile_tsx(Path::new("src/main.tsx"), source)
+            .expect_err("local type annotations are not lowered");
+        assert!(error.to_string().starts_with("src/main.tsx:1:"));
+        assert!(error.to_string().contains("local TypeScript annotations"));
     }
 }

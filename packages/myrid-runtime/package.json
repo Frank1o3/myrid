@@ -1,0 +1,20 @@
+{
+  "name": "@myrid/runtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "files": [
+    "src/index.js",
+    "types/index.d.ts"
+  ],
+  "scripts": {
+    "typecheck": "tsc --project tsconfig.json"
+  }
+}

@@ -1,11 +1,15 @@
+import { signal } from "@myrid/runtime";
+
 function App() {
+  const count = signal(0);
+
   return (
     <main className="page">
       <h1>Hello from Myrid</h1>
-      <p>This page was compiled from standard TSX.</p>
-      <button onClick={() => document.body.dataset.myridClicked = "yes"}>Click me</button>
-      {" "}
-      <small>Build year: {new Date().getFullYear()}</small>
+      <p id="count">Count: {count.get()}</p>
+      <button id="increment" onClick={() => count.update((value) => value + 1)}>
+        Increment
+      </button>
     </main>
   );
 }

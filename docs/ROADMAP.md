@@ -24,12 +24,19 @@ The roadmap is deliberately milestone-based. Do not start every subsystem at onc
 
 ## Milestone 2 — Component and runtime foundation
 
-- Define component invocation and child/property semantics.
-- Add a small first-party DOM runtime.
-- Add a basic reactive primitive and targeted update mechanism.
-- Add event binding and cleanup/lifecycle behavior.
+- [x] Add a separate first-party browser runtime with signals, effects, dynamic dependency tracking,
+  effect disposal, cleanup callbacks, and nested-effect ownership.
+- [x] Extend the compiler for named runtime imports, local initialized `const` declarations, and
+  expression children backed by stable text nodes and targeted updates.
+- [x] Keep event bindings in static DOM creation and verify they update reactive state without
+  duplicate registration.
+- [ ] Define general component invocation, child/property semantics, component ownership, unmount
+  disposal, and event-listener lifecycle behavior.
 
-**Exit criteria:** a counter example updates only the relevant DOM output; event listeners and reactive subscriptions are cleaned up correctly.
+**Status:** The reactive runtime and counter slice are implemented and browser-smoke tested. The
+broader milestone remains incomplete: the compiler still invokes one `App` function once, and
+there is no component mount/unmount lifecycle for disposing an application's effects or event
+listeners. Runtime effect subscriptions can be disposed through the returned disposer.
 
 ## Milestone 3 — Project graph and modular bundling
 

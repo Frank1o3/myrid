@@ -2,6 +2,8 @@ use std::{fs, path::Path};
 
 use crate::{MyridError, config::discover_project, tsx::compile_tsx};
 
+const RUNTIME_SOURCE: &str = include_str!("../../../packages/myrid-runtime/src/index.js");
+
 /// Details about files written by [`build_project`].
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BuildReport {
@@ -13,24 +15,35 @@ pub struct BuildReport {
     pub javascript: std::path::PathBuf,
     /// Absolute path to the generated HTML document.
     pub html: std::path::PathBuf,
+    /// Absolute path to the copied browser runtime, when the entry module uses it.
+    pub runtime: Option<std::path::PathBuf>,
 }
 
 /// Compile a project containing a `myrid.toml` file into static browser output.
 ///
-/// The output currently consists of `index.html` and `assets/app.js`. Existing
-/// output files with those exact names are replaced; other files are left alone.
+/// The output consists of `index.html`, `assets/app.js`, and `assets/runtime.js`
+/// when the entry module uses Myrid's runtime. Existing output files with those
+/// exact names are replaced; other files are left alone.
 pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, MyridError> {
     let project = discover_project(project_dir.as_ref())?;
     let source = fs::read_to_string(&project.entry_path)
         .map_err(|error| MyridError::io(&project.entry_path, error))?;
-    let javascript_source = compile_tsx(&project.entry_path, &source)?;
+    let compiled = compile_tsx(&project.entry_path, &source)?;
 
     let assets_dir = project.output_path.join("assets");
     fs::create_dir_all(&assets_dir).map_err(|error| MyridError::io(&assets_dir, error))?;
 
     let javascript = assets_dir.join("app.js");
-    fs::write(&javascript, javascript_source)
+    fs::write(&javascript, compiled.javascript)
         .map_err(|error| MyridError::io(&javascript, error))?;
+
+    let runtime = if compiled.needs_runtime {
+        let path = assets_dir.join("runtime.js");
+        fs::write(&path, RUNTIME_SOURCE).map_err(|error| MyridError::io(&path, error))?;
+        Some(path)
+    } else {
+        None
+    };
 
     let html = project.output_path.join("index.html");
     fs::write(&html, index_html()).map_err(|error| MyridError::io(&html, error))?;
@@ -40,6 +53,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         output_dir: project.output_path,
         javascript,
         html,
+        runtime,
     })
 }
 
@@ -107,12 +121,32 @@ mod tests {
         let html = fs::read_to_string(report.html).expect("read generated HTML");
         let javascript = fs::read_to_string(report.javascript).expect("read generated JS");
         assert!(html.contains("./assets/app.js"));
-        assert!(javascript.contains("document.createElement(\"main\")"));
+        assert!(javascript.contains("__myridDocument.createElement(\"main\")"));
+        assert!(report.runtime.is_none());
         for forbidden in ["React", "require(", "process.", "Buffer", "node:"] {
             assert!(
                 !javascript.contains(forbidden),
                 "unexpected `{forbidden}` in generated code"
             );
         }
+    }
+
+    #[test]
+    fn resolves_runtime_imports_to_a_separate_output_asset() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { signal } from '@myrid/runtime'; function App() { const value = signal(1); return <p>{value.get()}</p>; }",
+        )
+        .expect("write reactive project entry");
+
+        let report = build_project(&project.0).expect("build reactive project");
+        let runtime = report.runtime.expect("runtime should be emitted");
+        assert_eq!(runtime, project.0.join("dist/assets/runtime.js"));
+        let javascript = fs::read_to_string(report.javascript).expect("read generated JS");
+        assert!(javascript.contains("from \"./runtime.js\""));
+        let runtime_source = fs::read_to_string(runtime).expect("read copied runtime");
+        assert!(runtime_source.contains("export function signal"));
+        assert!(runtime_source.contains("export function effect"));
     }
 }

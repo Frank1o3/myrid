@@ -71,6 +71,26 @@ The browser runtime should be small, first-party JavaScript/TypeScript and use n
 
 The initial rendering strategy is fine-grained reactivity and targeted DOM operations, not mandatory virtual-DOM tree reconciliation. Static DOM should be created efficiently and reused. Dynamic expressions should update only the affected nodes where practical.
 
+### Implemented runtime slice
+
+`packages/myrid-runtime` is an independent ESM package with `signal`, `effect`, and `onCleanup`
+exports. A signal exposes `get`, `set`, and `update`. Effects run synchronously, track reads made
+during their current run, refresh dependencies on rerun, and return a disposer. Cleanup callbacks
+run before reruns and on disposal. Effects created while another effect callback is running are
+owned by that effect and disposed when the owner reruns or is disposed. Failures are surfaced to
+the caller; a failing subscriber does not prevent other subscribers to the same signal from
+running.
+
+The current compiler recognizes named imports from `@myrid/runtime` and emits relative imports to
+`./runtime.js`. It copies the first-party runtime source as a separate asset when needed, without a
+general dependency resolver or bundler. Every JSX expression child gets one text node and one
+effect. The node is inserted once and subsequent effect runs set its `data`; the component body,
+parent DOM elements, and event registrations are not rebuilt.
+
+This slice does not yet establish component ownership, unmount disposal, event-listener cleanup, or
+general child/property semantics. `onCleanup` and nested effect ownership are runtime foundations
+for those later boundaries, not a complete lifecycle system.
+
 Never require Node.js APIs in browser runtime packages.
 
 ## 5. Static SPA output and module delivery

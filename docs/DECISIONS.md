@@ -104,9 +104,35 @@ remain build-time dependencies; they are not included in generated browser asset
 Rust crates are MIT licensed and increase compiler build work, but likewise add no browser runtime
 weight.
 
+## D-015: Reactive runtime API and targeted expression updates
+
+**Status: Provisional — Milestone 2 runtime slice**
+
+The first runtime package exports `signal(initialValue)`, `effect(callback)`, and `onCleanup`.
+Signals use explicit `get`, `set`, and `update` operations. Effects execute synchronously, track
+dependencies dynamically, and return a disposer. Cleanup callbacks run before an effect reruns and
+when it is disposed. Effects created by an active effect are owned by that effect. The compiler
+lowers every JSX expression child to a persistent DOM text node updated by one effect; it does not
+rerun the component or reconcile a virtual DOM.
+
+The compiler accepts named imports from `@myrid/runtime`, rewrites them to a relative asset import,
+and emits the runtime as a separate file. Runtime ownership is deliberately limited to nested
+effects. Component mount/unmount ownership and event-listener disposal remain open for a later
+component lifecycle design.
+
+## D-016: JavaScript package workspace and runtime type checking
+
+**Status: Provisional**
+
+Use an npm workspace for first-party JavaScript packages. Keep the runtime as browser ESM with
+strict JSDoc checking through TypeScript as a development-only dependency. The Rust compiler and
+generated browser output do not depend on the TypeScript package. `npm run typecheck:example` is a
+separate validation command; type checking is not integrated into `myrid build` and is not implied
+by successful TSX parsing or transformation.
+
 ## Open questions to resolve with working examples
 
-1. Exact public component and reactive-state APIs.
+1. Component mount/unmount ownership and disposal of event listeners.
 2. Broader JSX transform strategy and TSX subset beyond the Milestone 1 proof.
 3. Whether to keep Oxc as the long-term parser/code-generation dependency as its API evolves.
 4. CSS scoping and utility-class strategy.

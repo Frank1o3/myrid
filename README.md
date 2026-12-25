@@ -68,9 +68,10 @@ Milestone 1 includes a deliberately small compiler proof. Build the example from
 cargo run -p myrid-cli -- build examples/hello
 ```
 
-For a browser smoke check, serve the repository root with `python3 -m http.server 8765` and open
-`http://127.0.0.1:8765/tests/browser-smoke.html`. The page imports the generated module, checks the
-rendered DOM, clicks the example button, and displays a pass or fail result.
+For a browser smoke check, build the example, serve the repository root with
+`python3 -m http.server 8765`, and open `http://127.0.0.1:8765/tests/browser-smoke.html`. The page
+checks the runtime primitives, then imports the generated counter and verifies that clicks update
+one existing text node without replacing its parent or registering duplicate handlers.
 
 The example project uses this `myrid.toml` configuration:
 
@@ -85,25 +86,38 @@ The build writes:
 examples/hello/dist/
 ├── index.html
 └── assets/
-    └── app.js
+    ├── app.js
+    └── runtime.js  # emitted when needed
 ```
 
-The initial TSX subset accepts one synchronous `App` function with no parameters and one returned
-intrinsic JSX element. Nested intrinsic elements, JSX text, JavaScript expression children, quoted
-string attributes, `className`, and `onClick` / `onInput` bindings are supported. Expression
-children are evaluated once when the page loads, whitespace-only formatting nodes are omitted,
-and standard character references in JSX text and quoted attributes are decoded. Isolated
-surrogate references are rejected. The compiler emits direct DOM creation and event registration;
-it does not implement reactive updates yet.
+The current TSX subset accepts named imports of `signal`, `effect`, and `onCleanup` from
+`@myrid/runtime`, one synchronous `App` function with no parameters, local initialized `const`
+declarations, and one returned intrinsic JSX element. Nested intrinsic elements, JSX text,
+JavaScript expression children, quoted string attributes, `className`, and `onClick` / `onInput`
+bindings are supported. Each expression child is placed in a stable text node and evaluated by a
+reactive effect; changing a dependency updates that node without rebuilding its parent or
+reregistering event handlers. Static DOM creation and event registration happen once when `App`
+is invoked. Whitespace-only formatting nodes are omitted, standard character references in JSX
+text and quoted attributes are decoded, and isolated surrogate references are rejected.
 
 This is a subset of standard TSX syntax, not full TypeScript support. Nested/custom components,
-fragments, spreads, props, imports, extra component statements, non-string attributes, and
-TypeScript-only syntax inside expressions are rejected. Type checking remains separate; with
-TypeScript installed, the example can be checked with:
+fragments, spreads, imports from other packages, destructured or typed local declarations, extra
+component statements, non-string attributes, and TypeScript-only expression syntax are rejected
+with source-located diagnostics. Type checking remains separate from the Rust compiler. The
+first-party runtime uses strict JSDoc checking, and the example can be checked with the workspace
+scripts:
 
 ```sh
-tsc --noEmit --strict --jsx preserve examples/hello/src/myrid-jsx.d.ts examples/hello/src/main.tsx
+npm ci
+npm run typecheck:runtime
+npm run typecheck:example
 ```
+
+The runtime package is `packages/myrid-runtime`. The Rust compiler resolves the supported package
+specifier to `./runtime.js` and copies that first-party source into the output assets directory;
+this is explicit single-package resolution, not general dependency bundling. The current effect
+disposer and `onCleanup` hooks provide the base for ownership, but components do not yet have a
+mount/unmount lifecycle and event listeners are not individually disposable.
 
 The Rust workspace uses edition 2024 and declares Rust 1.98 as its minimum version because the
 selected Oxc 0.164 parser and code generator require it. Oxc parses standard TSX; Myrid validates

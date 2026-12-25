@@ -9,18 +9,151 @@
     <div id="app"></div>
     <p id="result">Running browser smoke test…</p>
     <script type="module">
+      import { effect, onCleanup, signal } from "../packages/myrid-runtime/src/index.js";
+
       const result = document.querySelector("#result");
+      const assert = (condition, message) => {
+        if (!condition) throw new Error(message);
+      };
+
       try {
-        await import("../examples/hello/dist/assets/app.js");
-        const button = document.querySelector("button");
-        if (button === null) throw new Error("compiled button was not rendered");
-        button.click();
-        if (document.body.dataset.myridClicked !== "yes") {
-          throw new Error("compiled click handler did not run");
+        const value = signal(1);
+        assert(value.get() === 1, "signal did not retain its initial value");
+        value.set(2);
+        value.update((current) => current + 3);
+        assert(value.get() === 5, "signal set/update did not store the new value");
+
+        const shared = signal(0);
+        const unrelated = signal(0);
+        let firstRuns = 0;
+        let secondRuns = 0;
+        const stopFirst = effect(() => {
+          shared.get();
+          firstRuns += 1;
+        });
+        const stopSecond = effect(() => {
+          shared.get();
+          secondRuns += 1;
+        });
+        shared.set(1);
+        unrelated.set(1);
+        assert(firstRuns === 2 && secondRuns === 2, "subscribers did not run independently");
+        stopFirst();
+        stopSecond();
+
+        const updateTarget = signal(0);
+        const updateTrigger = signal(0);
+        let updateEffectRuns = 0;
+        const stopUpdateEffect = effect(() => {
+          updateTrigger.get();
+          updateTarget.update((current) => current + 1);
+          updateEffectRuns += 1;
+        });
+        updateTarget.set(10);
+        assert(updateEffectRuns === 1, "signal.update accidentally subscribed the effect to its target");
+        stopUpdateEffect();
+
+        const chooseLeft = signal(true);
+        const left = signal("left");
+        const right = signal("right");
+        let selected;
+        let conditionalRuns = 0;
+        const stopConditional = effect(() => {
+          conditionalRuns += 1;
+          selected = chooseLeft.get() ? left.get() : right.get();
+        });
+        left.set("left updated");
+        chooseLeft.set(false);
+        left.set("left no longer used");
+        right.set("right updated");
+        assert(selected === "right updated", "conditional effect read stale state");
+        assert(conditionalRuns === 4, "conditional effect retained an obsolete dependency");
+        stopConditional();
+
+        const ownerVersion = signal(0);
+        const childValue = signal(0);
+        let childRuns = 0;
+        let childCleanups = 0;
+        const stopOwner = effect(() => {
+          ownerVersion.get();
+          effect(() => {
+            childValue.get();
+            childRuns += 1;
+            onCleanup(() => {
+              childCleanups += 1;
+            });
+          });
+        });
+        childValue.set(1);
+        ownerVersion.set(1);
+        childValue.set(2);
+        stopOwner();
+        assert(childRuns === 4 && childCleanups === 4, "owner did not dispose nested effects and cleanups");
+
+        const cleanupSignal = signal(0);
+        let cleanupRuns = 0;
+        let cleanupCount = 0;
+        const stopCleanup = effect(() => {
+          cleanupSignal.get();
+          cleanupRuns += 1;
+          onCleanup(() => {
+            cleanupCount += 1;
+          });
+        });
+        cleanupSignal.set(1);
+        assert(cleanupRuns === 2 && cleanupCount === 1, "effect cleanup did not run before rerun");
+        stopCleanup();
+        cleanupSignal.set(2);
+        assert(cleanupRuns === 2 && cleanupCount === 2, "disposed effect remained subscribed");
+
+        const failureSignal = signal(false);
+        let healthyRuns = 0;
+        const stopFailure = effect(() => {
+          if (failureSignal.get()) throw new Error("expected effect failure");
+        });
+        const stopHealthy = effect(() => {
+          failureSignal.get();
+          healthyRuns += 1;
+        });
+        let caughtEffectError = false;
+        try {
+          failureSignal.set(true);
+        } catch {
+          caughtEffectError = true;
         }
-        result.textContent = "PASS: rendered DOM and click handler work";
+        assert(caughtEffectError, "effect errors were not reported to the signal setter");
+        assert(healthyRuns === 2, "one failed subscriber prevented another from running");
+        stopFailure();
+        stopHealthy();
+
+        let cleanupOutsideEffectFailed = false;
+        try {
+          onCleanup(() => {});
+        } catch {
+          cleanupOutsideEffectFailed = true;
+        }
+        assert(cleanupOutsideEffectFailed, "onCleanup accepted a call outside an effect");
+
+        await import("../examples/hello/dist/assets/app.js");
+        const countElement = document.querySelector("#count");
+        const button = document.querySelector("#increment");
+        assert(countElement !== null, "compiled count element was not rendered");
+        assert(button instanceof HTMLButtonElement, "compiled increment button was not rendered");
+        const dynamicText = [...countElement.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.data === "0");
+        assert(dynamicText instanceof Text, "dynamic expression did not produce a text node");
+        const originalParent = dynamicText.parentNode;
+        const originalChildCount = countElement.childNodes.length;
+        button.click();
+        assert(dynamicText.data === "1", "click handler did not update the signal-backed text");
+        assert(dynamicText.parentNode === originalParent, "reactive update replaced the text node");
+        assert(countElement.childNodes.length === originalChildCount, "reactive update rebuilt the parent children");
+        button.click();
+        assert(dynamicText.data === "2", "click registered a duplicate event listener");
+
+        result.textContent = "PASS: signals, effects, cleanup, errors, stable DOM, and event updates";
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;
+        console.error(error);
       }
     </script>
   </body>

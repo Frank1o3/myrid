@@ -1,0 +1,14 @@
+{
+  "name": "myrid-workspace",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "typecheck:runtime": "npm --workspace @myrid/runtime run typecheck",
+    "typecheck:example": "tsc --noEmit --strict --jsx preserve examples/hello/src/myrid-jsx.d.ts examples/hello/src/main.tsx"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

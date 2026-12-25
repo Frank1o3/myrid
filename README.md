@@ -81,15 +81,48 @@ entry = "src/main.tsx"
 output = "dist"
 ```
 
+Additional named module entry points can be listed in `[entries]`. The primary `entry` stays the
+HTML application entry:
+
+```toml
+entry = "src/main.tsx"
+output = "dist"
+
+[entries]
+admin = "src/admin.ts"
+```
+
 The build writes:
 
 ```text
 examples/hello/dist/
 ├── index.html
+├── manifest.json
 └── assets/
-    ├── app.js
-    └── runtime.js  # first-party owner and reactive runtime
+    ├── app.<sha256>.js
+    ├── runtime.<sha256>.js
+    └── modules/            # one hashed file for each local dependency
 ```
+
+`index.html` loads the primary entry module. Local modules keep their ES module boundaries and are
+emitted once, including modules shared by multiple entries. File names contain deterministic
+transitive graph fingerprints; the manifest also records SHA-256 hashes of the final emitted bytes.
+Builds leave unrelated files in the output directory, so remove old generated files from `dist`
+when changing from the earlier fixed `app.js` / `runtime.js` layout.
+
+The version 1 manifest has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version` | Manifest schema version, currently `1`. |
+| `entrypoints` | Entry name mapped to its source module ID and emitted file. |
+| `modules` | Emitted source module IDs, files, SHA-256 values, dependencies, re-exports, and entry sharing. |
+| `runtime` | The first-party runtime asset and SHA-256 value, when used. |
+| `analysis` | Runtime-unreachable source files, repeated references to a dependency, and circular dependency groups. |
+
+Module IDs are normalized project-relative source paths. Dependency lists use those IDs, with
+`@myrid/runtime` identifying the separate runtime asset. Type-only imports are checked for valid
+local paths but do not add runtime graph edges or generated modules.
 
 The current TSX subset accepts named imports of `signal`, `effect`, `onCleanup`, and `createOwner` from
 `@myrid/runtime`, one synchronous `App` function with no parameters, local initialized `const`
@@ -102,11 +135,13 @@ Whitespace-only formatting nodes are omitted, standard character references in J
 text and quoted attributes are decoded, and isolated surrogate references are rejected.
 
 This is a subset of standard TSX syntax, not full TypeScript support. Nested/custom components,
-fragments, spreads, imports from other packages, destructured or typed local declarations, extra
-component statements, non-string attributes, and TypeScript-only expression syntax are rejected
-with source-located diagnostics. Type checking remains separate from the Rust compiler. The
-first-party runtime uses strict JSDoc checking, and the example can be checked with the workspace
-scripts:
+fragments, spreads, destructured or typed local declarations, extra component statements,
+non-string attributes, and TypeScript-only expression syntax in the entry component are rejected
+with source-located diagnostics. Project-local `.ts` and `.tsx` utility modules can use TypeScript
+syntax; Oxc strips types but does not type-check. Imported TSX modules cannot contain JSX yet, so
+general component composition remains out of scope. Imports from other packages are rejected except
+for `@myrid/runtime`. Type checking remains separate from the Rust compiler. The first-party runtime
+uses strict JSDoc checking, and the example can be checked with the workspace scripts:
 
 ```sh
 npm ci
@@ -114,12 +149,17 @@ npm run typecheck:runtime
 npm run typecheck:example
 ```
 
-The runtime package is `packages/myrid-runtime`. The Rust compiler resolves the supported package
-specifier to `./runtime.js` and copies that first-party source into the output assets directory;
-this is explicit single-package resolution, not general dependency bundling. Each generated module
-exports `mountApp(target)` and default-exports the handle for its automatic `#app` mount. Calling
-`dispose()` releases owned effects, listeners, and cleanups and removes the generated root. A second
-mount on the same target disposes the previous Myrid mount first.
+The runtime package is `packages/myrid-runtime`. The compiler resolves the supported package
+specifier to the separate first-party runtime asset; this is explicit single-package resolution,
+not general package resolution. Relative imports accept `.ts`, `.tsx`, extensionless `.ts` then
+`.tsx`, and `index.ts` then `index.tsx`. `.js` specifiers map to `.ts` then `.tsx`; `.jsx` maps to
+`.tsx`. Imports that resolve outside the configured project root are rejected, including symlinks
+that point outside it. Dynamic imports are rejected until a later chunk-planning milestone.
+
+The primary entry module exports `mountApp(target)` and default-exports the handle for its automatic
+`#app` mount. Calling `dispose()` releases owned effects, listeners, and cleanups and removes the
+generated root. A second mount on the same target disposes the previous Myrid mount first. Other
+named entries are ordinary modules and do not mount automatically.
 
 Owner cleanup order is deterministic: event listeners are aborted first, child effects and owner
 scopes are disposed in reverse creation order, then cleanup callbacks run in reverse registration
@@ -131,9 +171,10 @@ npm run test:runtime
 ```
 
 The Rust workspace uses edition 2024 and declares Rust 1.98 as its minimum version because the
-selected Oxc 0.164 parser and code generator require it. Oxc parses standard TSX; Myrid validates
-the subset and performs its own DOM lowering. Oxc's code generator prints JavaScript expressions,
-not React calls or JSX runtime calls.
+selected Oxc 0.164 parser, transformer, and code generator require it. Oxc parses TypeScript and
+standard TSX; Myrid validates the entry component subset and performs its own DOM lowering. Oxc
+prints ordinary module JavaScript for non-entry files and expressions used by Myrid's TSX lowering;
+the compiler does not produce React calls or a JSX runtime.
 
 Workspace checks:
 

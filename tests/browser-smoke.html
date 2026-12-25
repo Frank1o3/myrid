@@ -152,7 +152,11 @@
         assert(ownedListenerCalls === 1, "owner disposal did not remove its event listener");
         assert(ownedCleanups === 1, "owner cleanup did not execute exactly once");
 
-        const appModule = await import("../examples/hello/dist/assets/app.js");
+        const buildRoot = new URL("../examples/hello/dist/", import.meta.url);
+        const manifestResponse = await fetch(new URL("manifest.json", buildRoot));
+        assert(manifestResponse.ok, "generated manifest was not served");
+        const manifest = await manifestResponse.json();
+        const appModule = await import(new URL(manifest.entrypoints.app.file, buildRoot));
         const mountedApp = appModule.default;
         const countElement = document.querySelector("#count");
         const button = document.querySelector("#increment");

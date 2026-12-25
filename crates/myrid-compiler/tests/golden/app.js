@@ -1,6 +1,6 @@
-import { signal } from "./runtime.js";
-import { createOwner as __myridCreateOwner } from "./runtime.js";
-import { effect as __myridEffect } from "./runtime.js";
+import { signal } from "./runtime.e54efa2f3516c0032b03aea7117377e496185a73443b772e526ce7b67799f807.js";
+import { createOwner as __myridCreateOwner } from "./runtime.e54efa2f3516c0032b03aea7117377e496185a73443b772e526ce7b67799f807.js";
+import { effect as __myridEffect } from "./runtime.e54efa2f3516c0032b03aea7117377e496185a73443b772e526ce7b67799f807.js";
 const __myridDocument = document;
 const __myridError = Error;
 const __myridMountedTargets = new WeakMap();

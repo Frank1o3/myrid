@@ -2,6 +2,8 @@
 
 mod config;
 mod error;
+mod graph;
+mod module;
 mod output;
 mod tsx;
 

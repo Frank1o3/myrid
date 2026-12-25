@@ -9,7 +9,7 @@ use oxc_codegen::Codegen;
 use oxc_parser::Parser;
 use oxc_span::{GetSpan, SourceType};
 use oxc_syntax::xml_entities::decode_entities;
-use std::collections::HashSet;
+use std::{collections::HashSet, path::Path};
 
 use crate::{MyridError, error::source_location};
 
@@ -17,13 +17,22 @@ use crate::{MyridError, error::source_location};
 #[derive(Debug)]
 pub(crate) struct CompiledModule {
     pub(crate) javascript: String,
-    pub(crate) needs_runtime: bool,
 }
 
 /// Parse and lower the supported TSX component shape to ordinary browser JavaScript.
-pub(crate) fn compile_tsx(
-    source_path: &std::path::Path,
+#[cfg(test)]
+fn compile_tsx(source_path: &std::path::Path, source: &str) -> Result<CompiledModule, MyridError> {
+    let imports = std::collections::BTreeMap::from([(
+        "@myrid/runtime".to_owned(),
+        "./runtime.js".to_owned(),
+    )]);
+    compile_tsx_with_imports(source_path, source, &imports)
+}
+
+pub(crate) fn compile_tsx_with_imports(
+    source_path: &Path,
     source: &str,
+    resolved_imports: &std::collections::BTreeMap<String, String>,
 ) -> Result<CompiledModule, MyridError> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::tsx()).parse();
@@ -48,35 +57,86 @@ pub(crate) fn compile_tsx(
 
     let mut function = None;
     let mut runtime_imports = Vec::new();
+    let mut source_imports = Vec::new();
     let mut used_names = HashSet::new();
     for statement in &parsed.program.body {
         match statement {
             Statement::ImportDeclaration(import) => {
-                let names = validate_runtime_import(source_path, source, import)?;
-                for (_, local) in &names {
-                    if matches!(
-                        local.as_str(),
-                        "App" | "document" | "Error" | "String" | "WeakMap" | "Object"
-                    ) {
+                let specifier = import.source.value.display().to_string();
+                if specifier == "@myrid/runtime" {
+                    let names = validate_runtime_import(source_path, source, import)?;
+                    for (_, local) in &names {
+                        validate_import_binding(
+                            source_path,
+                            source,
+                            import.span.start as usize,
+                            local,
+                            &mut used_names,
+                            true,
+                        )?;
+                    }
+                    runtime_imports.push((import.span.start as usize, names));
+                } else {
+                    if import.import_kind != ImportOrExportKind::Value
+                        || import.phase.is_some()
+                        || import.with_clause.is_some()
+                    {
                         return Err(source_error(
                             source_path,
                             source,
                             import.span.start as usize,
-                            format!(
-                                "runtime import alias `{local}` conflicts with a component or generated browser global"
-                            ),
+                            "type-only, phased, and attributed imports are not supported in the TSX entry",
                         ));
                     }
-                    if !used_names.insert(local.clone()) {
-                        return Err(source_error(
+                    let replacement = resolved_imports.get(&specifier).ok_or_else(|| {
+                        source_error(
                             source_path,
                             source,
-                            import.span.start as usize,
-                            format!("duplicate local binding `{local}` is not supported"),
-                        ));
+                            import.source.span.start as usize,
+                            format!("module `{specifier}` was not present in the project graph"),
+                        )
+                    })?;
+                    if let Some(specifiers) = &import.specifiers {
+                        for specifier in specifiers {
+                            let local = match specifier {
+                                ImportDeclarationSpecifier::ImportSpecifier(specifier) => {
+                                    if specifier.import_kind != ImportOrExportKind::Value {
+                                        return Err(source_error(
+                                            source_path,
+                                            source,
+                                            specifier.span.start as usize,
+                                            "type-only named imports are stripped only in ordinary TypeScript modules",
+                                        ));
+                                    }
+                                    specifier.local.name.to_string()
+                                }
+                                ImportDeclarationSpecifier::ImportDefaultSpecifier(specifier) => {
+                                    specifier.local.name.to_string()
+                                }
+                                ImportDeclarationSpecifier::ImportNamespaceSpecifier(specifier) => {
+                                    specifier.local.name.to_string()
+                                }
+                            };
+                            validate_import_binding(
+                                source_path,
+                                source,
+                                import.span.start as usize,
+                                &local,
+                                &mut used_names,
+                                false,
+                            )?;
+                        }
                     }
+                    source_imports.push((
+                        import.span.start as usize,
+                        render_import_with_source(
+                            source,
+                            import.span,
+                            import.source.span,
+                            replacement,
+                        ),
+                    ));
                 }
-                runtime_imports.push(names);
             }
             Statement::FunctionDeclaration(candidate) => {
                 set_component(&mut function, candidate.as_ref(), source_path, source)?;
@@ -232,12 +292,12 @@ pub(crate) fn compile_tsx(
 
     let imported_effect = runtime_imports
         .iter()
-        .flatten()
+        .flat_map(|(_, names)| names)
         .find(|(imported, _)| imported == "effect")
         .map(|(_, local)| local.clone());
     let imported_create_owner = runtime_imports
         .iter()
-        .flatten()
+        .flat_map(|(_, names)| names)
         .find(|(imported, _)| imported == "createOwner")
         .map(|(_, local)| local.clone());
     let has_imported_effect = imported_effect.is_some();
@@ -270,7 +330,6 @@ pub(crate) fn compile_tsx(
         scope_name: scope_name.clone(),
         document_name: document_name.clone(),
         string_name: string_name.clone(),
-        needs_runtime: true,
         needs_effect: false,
     };
     emitter.output.push_str(&format!(
@@ -323,28 +382,42 @@ pub(crate) fn compile_tsx(
     ));
 
     let mut javascript = String::new();
-    for names in &runtime_imports {
-        javascript.push_str("import { ");
+    let runtime_path = resolved_imports
+        .get("@myrid/runtime")
+        .map(String::as_str)
+        .unwrap_or("./runtime.js");
+    let mut explicit_imports = source_imports;
+    for (offset, names) in &runtime_imports {
+        let mut rendered = String::from("import { ");
         for (index, (imported, local)) in names.iter().enumerate() {
             if index > 0 {
-                javascript.push_str(", ");
+                rendered.push_str(", ");
             }
-            javascript.push_str(imported);
+            rendered.push_str(imported);
             if imported != local {
-                javascript.push_str(" as ");
-                javascript.push_str(local);
+                rendered.push_str(" as ");
+                rendered.push_str(local);
             }
         }
-        javascript.push_str(" } from \"./runtime.js\";\n");
+        rendered.push_str(" } from ");
+        rendered.push_str(&js_string(runtime_path));
+        rendered.push_str(";\n");
+        explicit_imports.push((*offset, rendered));
+    }
+    explicit_imports.sort_by_key(|(offset, _)| *offset);
+    for (_, import) in explicit_imports {
+        javascript.push_str(&import);
     }
     if !has_imported_create_owner {
         javascript.push_str(&format!(
-            "import {{ createOwner as {owner_name} }} from \"./runtime.js\";\n"
+            "import {{ createOwner as {owner_name} }} from {};\n",
+            js_string(runtime_path)
         ));
     }
     if emitter.needs_effect && !has_imported_effect {
         javascript.push_str(&format!(
-            "import {{ effect as {effect_name} }} from \"./runtime.js\";\n"
+            "import {{ effect as {effect_name} }} from {};\n",
+            js_string(runtime_path)
         ));
     }
     javascript.push_str(&format!(
@@ -354,10 +427,63 @@ pub(crate) fn compile_tsx(
         javascript.push_str(&format!("const {string_name} = String;\n"));
     }
     javascript.push_str(&emitter.output);
-    Ok(CompiledModule {
-        javascript,
-        needs_runtime: emitter.needs_runtime,
-    })
+    Ok(CompiledModule { javascript })
+}
+
+fn validate_import_binding(
+    source_path: &Path,
+    source: &str,
+    offset: usize,
+    local: &str,
+    used_names: &mut HashSet<String>,
+    is_runtime_import: bool,
+) -> Result<(), MyridError> {
+    if is_runtime_import
+        && matches!(
+            local,
+            "App" | "document" | "Error" | "String" | "WeakMap" | "Object"
+        )
+    {
+        return Err(source_error(
+            source_path,
+            source,
+            offset,
+            format!(
+                "runtime import alias `{local}` conflicts with a component or generated browser global"
+            ),
+        ));
+    }
+    if !used_names.insert(local.to_owned()) {
+        return Err(source_error(
+            source_path,
+            source,
+            offset,
+            format!("duplicate local binding `{local}` is not supported"),
+        ));
+    }
+    Ok(())
+}
+
+fn render_import_with_source(
+    source: &str,
+    import_span: oxc_span::Span,
+    source_span: oxc_span::Span,
+    replacement: &str,
+) -> String {
+    let start = import_span.start as usize;
+    let end = import_span.end as usize;
+    let source_start = source_span.start as usize;
+    let source_end = source_span.end as usize;
+    let mut rendered = source[start..end].to_owned();
+    rendered.replace_range(
+        source_start - start..source_end - start,
+        &js_string(replacement),
+    );
+    if !rendered.trim_end().ends_with(';') {
+        rendered.push(';');
+    }
+    rendered.push('\n');
+    rendered
 }
 
 fn set_component<'a>(
@@ -529,7 +655,6 @@ struct Emitter<'a> {
     scope_name: String,
     document_name: String,
     string_name: String,
-    needs_runtime: bool,
     needs_effect: bool,
 }
 
@@ -664,7 +789,6 @@ impl Emitter<'_> {
                         ));
                         self.push_expression(expression);
                         self.output.push_str(")); });\n");
-                        self.needs_runtime = true;
                         self.needs_effect = true;
                     }
                 }
@@ -841,7 +965,6 @@ mod tests {
         let compiled = compile_tsx(Path::new("src/main.tsx"), source)
             .expect("compile the supported reactive component");
 
-        assert!(compiled.needs_runtime);
         assert!(
             compiled
                 .javascript
@@ -885,16 +1008,12 @@ mod tests {
     }
 
     #[test]
-    fn rejects_non_runtime_imports_with_a_source_location() {
+    fn rejects_unresolved_package_imports_with_a_source_location() {
         let source = "import { useState } from 'react';\nfunction App() { return <main />; }";
         let error = compile_tsx(Path::new("src/main.tsx"), source)
             .expect_err("third-party imports are outside this milestone");
         assert!(error.to_string().starts_with("src/main.tsx:1:"));
-        assert!(
-            error
-                .to_string()
-                .contains("only imports from `@myrid/runtime`")
-        );
+        assert!(error.to_string().contains("module `react` was not present"));
     }
 
     #[test]

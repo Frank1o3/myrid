@@ -106,6 +106,14 @@ mod tests {
         run_with_args([OsString::from("build"), project.0.clone().into_os_string()])
             .expect("build command succeeds");
         assert!(project.0.join("dist/index.html").is_file());
-        assert!(project.0.join("dist/assets/app.js").is_file());
+        assert!(project.0.join("dist/manifest.json").is_file());
+        let assets = fs::read_dir(project.0.join("dist/assets"))
+            .expect("read generated assets")
+            .map(|entry| entry.expect("read asset entry").path())
+            .collect::<Vec<_>>();
+        assert!(assets.iter().any(|path| {
+            path.file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with("app."))
+        }));
     }
 }

@@ -1,0 +1,705 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Component, Path, PathBuf},
+};
+
+use oxc_allocator::Allocator;
+use oxc_ast::ast::{ImportOrExportKind, Statement};
+use oxc_ast_visit::{Visit, walk};
+use oxc_parser::Parser;
+use oxc_span::{SourceType, Span};
+
+use crate::{MyridError, config::DiscoveredProject, error::source_location};
+
+pub(crate) const RUNTIME_MODULE_ID: &str = "@myrid/runtime";
+
+#[derive(Clone, Debug)]
+pub(crate) struct ProjectGraph {
+    pub(crate) root: PathBuf,
+    pub(crate) entrypoints: BTreeMap<String, String>,
+    pub(crate) modules: BTreeMap<String, SourceModule>,
+    pub(crate) unused_modules: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SourceModule {
+    pub(crate) path: PathBuf,
+    pub(crate) source: String,
+    pub(crate) dependencies: Vec<DependencyEdge>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct DependencyEdge {
+    pub(crate) specifier: String,
+    pub(crate) target: String,
+    pub(crate) is_reexport: bool,
+    pub(crate) is_compiler_generated: bool,
+}
+
+#[derive(Clone, Debug)]
+struct ImportReference {
+    specifier: String,
+    span: Span,
+    is_reexport: bool,
+    type_only: bool,
+}
+
+/// Build the reachable module graph for a discovered project.
+pub(crate) fn build_graph(project: &DiscoveredProject) -> Result<ProjectGraph, MyridError> {
+    let entrypoints = project
+        .entrypoints
+        .iter()
+        .map(|(name, path)| Ok((name.clone(), module_id(&project.root_path, path)?)))
+        .collect::<Result<BTreeMap<_, _>, MyridError>>()?;
+    let mut graph = ProjectGraph {
+        root: project.root_path.clone(),
+        entrypoints,
+        modules: BTreeMap::new(),
+        unused_modules: Vec::new(),
+    };
+
+    for path in project.entrypoints.values() {
+        visit_module(&mut graph, path)?;
+    }
+
+    let all_sources = scan_project_sources(&project.root_path, &project.output_path)?;
+    graph.unused_modules = all_sources
+        .difference(&graph.modules.keys().cloned().collect())
+        .cloned()
+        .collect();
+    Ok(graph)
+}
+
+fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridError> {
+    let id = module_id(&graph.root, path)?;
+    if graph.modules.contains_key(&id) {
+        return Ok(id);
+    }
+
+    let source = fs::read_to_string(path).map_err(|error| MyridError::io(path, error))?;
+    let references = parse_import_references(path, &source)?;
+    graph.modules.insert(
+        id.clone(),
+        SourceModule {
+            path: path.to_path_buf(),
+            source,
+            dependencies: Vec::new(),
+        },
+    );
+
+    let mut dependencies = Vec::with_capacity(references.len() + 1);
+    for reference in references {
+        let target = if reference.specifier == RUNTIME_MODULE_ID {
+            RUNTIME_MODULE_ID.to_owned()
+        } else {
+            let resolved = resolve_local_import(
+                &graph.root,
+                path,
+                &reference.specifier,
+                &reference.span,
+                graph.modules[&id].source.as_str(),
+                reference.type_only,
+            )?;
+            if reference.type_only {
+                continue;
+            }
+            visit_module(graph, &resolved)?
+        };
+        if reference.type_only {
+            continue;
+        }
+        dependencies.push(DependencyEdge {
+            specifier: reference.specifier,
+            target,
+            is_reexport: reference.is_reexport,
+            is_compiler_generated: false,
+        });
+    }
+
+    if graph.entrypoints.get("app") == Some(&id)
+        && path.extension().is_some_and(|extension| extension == "tsx")
+    {
+        dependencies.push(DependencyEdge {
+            specifier: RUNTIME_MODULE_ID.to_owned(),
+            target: RUNTIME_MODULE_ID.to_owned(),
+            is_reexport: false,
+            is_compiler_generated: true,
+        });
+    }
+
+    graph
+        .modules
+        .get_mut(&id)
+        .expect("the source module was inserted before following its imports")
+        .dependencies = dependencies;
+    Ok(id)
+}
+
+fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportReference>, MyridError> {
+    let allocator = Allocator::default();
+    let source_type = source_type(path).ok_or_else(|| {
+        MyridError::config(
+            path,
+            None,
+            "only project-local .ts and .tsx modules are supported",
+        )
+    })?;
+    let parsed = Parser::new(&allocator, source, source_type).parse();
+    if let Some(diagnostic) = parsed.diagnostics.first() {
+        let location = diagnostic
+            .labels
+            .first()
+            .map(|label| source_location(source, label.offset() as usize));
+        return Err(MyridError::source(
+            path,
+            location,
+            diagnostic.message.to_string(),
+        ));
+    }
+    if parsed.fatal_error {
+        return Err(MyridError::source(
+            path,
+            None,
+            "the TypeScript parser could not recover from this input",
+        ));
+    }
+
+    let mut restrictions = ModuleRestrictions::default();
+    restrictions.visit_program(&parsed.program);
+    if let Some(span) = restrictions.dynamic_import {
+        return Err(source_error(
+            path,
+            source,
+            span.start as usize,
+            "dynamic imports are not part of the static module graph yet",
+        ));
+    }
+
+    let mut references = Vec::new();
+    for statement in &parsed.program.body {
+        match statement {
+            Statement::ImportDeclaration(import) => {
+                if import.phase.is_some() || import.with_clause.is_some() {
+                    return Err(source_error(
+                        path,
+                        source,
+                        import.span.start as usize,
+                        "phased and attributed imports are not supported in the static module graph",
+                    ));
+                }
+                if import.import_kind == ImportOrExportKind::Value {
+                    references.push(ImportReference {
+                        specifier: import.source.value.display().to_string(),
+                        span: import.source.span,
+                        is_reexport: false,
+                        type_only: import.specifiers.as_ref().is_some_and(|specifiers| {
+                            !specifiers.is_empty()
+                                && specifiers.iter().all(|specifier| {
+                                    matches!(
+                                        specifier,
+                                        oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier)
+                                            if specifier.import_kind == ImportOrExportKind::Type
+                                    )
+                                })
+                        }),
+                    });
+                } else {
+                    references.push(ImportReference {
+                        specifier: import.source.value.display().to_string(),
+                        span: import.source.span,
+                        is_reexport: false,
+                        type_only: true,
+                    });
+                }
+            }
+            Statement::ExportFromDeclaration(export)
+                if export.export_kind == ImportOrExportKind::Value =>
+            {
+                if export.with_clause.is_some() {
+                    return Err(source_error(
+                        path,
+                        source,
+                        export.span.start as usize,
+                        "attributed re-exports are not supported in the static module graph",
+                    ));
+                }
+                references.push(ImportReference {
+                    specifier: export.source.value.display().to_string(),
+                    span: export.source.span,
+                    is_reexport: true,
+                    type_only: !export.specifiers.is_empty()
+                        && export
+                            .specifiers
+                            .iter()
+                            .all(|specifier| specifier.export_kind == ImportOrExportKind::Type),
+                });
+            }
+            Statement::ExportAllDeclaration(export)
+                if export.export_kind == ImportOrExportKind::Value =>
+            {
+                if export.with_clause.is_some() {
+                    return Err(source_error(
+                        path,
+                        source,
+                        export.span.start as usize,
+                        "attributed re-exports are not supported in the static module graph",
+                    ));
+                }
+                references.push(ImportReference {
+                    specifier: export.source.value.display().to_string(),
+                    span: export.source.span,
+                    is_reexport: true,
+                    type_only: false,
+                });
+            }
+            Statement::ExportFromDeclaration(export) => {
+                references.push(ImportReference {
+                    specifier: export.source.value.display().to_string(),
+                    span: export.source.span,
+                    is_reexport: true,
+                    type_only: true,
+                });
+            }
+            Statement::ExportAllDeclaration(export) => {
+                references.push(ImportReference {
+                    specifier: export.source.value.display().to_string(),
+                    span: export.source.span,
+                    is_reexport: true,
+                    type_only: true,
+                });
+            }
+            Statement::TSImportEqualsDeclaration(declaration) => {
+                return Err(source_error(
+                    path,
+                    source,
+                    declaration.span.start as usize,
+                    "TypeScript import-equals and CommonJS imports are not supported; use an ES module import",
+                ));
+            }
+            Statement::TSExportAssignment(declaration) => {
+                return Err(source_error(
+                    path,
+                    source,
+                    declaration.span.start as usize,
+                    "TypeScript CommonJS export syntax is not supported; use an ES module export",
+                ));
+            }
+            Statement::TSNamespaceExportDeclaration(declaration) => {
+                return Err(source_error(
+                    path,
+                    source,
+                    declaration.span.start as usize,
+                    "TypeScript CommonJS export syntax is not supported; use an ES module export",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(references)
+}
+
+#[derive(Default)]
+struct ModuleRestrictions {
+    dynamic_import: Option<Span>,
+}
+
+impl<'a> Visit<'a> for ModuleRestrictions {
+    fn visit_import_expression(&mut self, expression: &oxc_ast::ast::ImportExpression<'a>) {
+        self.dynamic_import.get_or_insert(expression.span);
+        walk::walk_import_expression(self, expression);
+    }
+}
+
+fn resolve_local_import(
+    root: &Path,
+    importer: &Path,
+    specifier: &str,
+    span: &Span,
+    source: &str,
+    type_only: bool,
+) -> Result<PathBuf, MyridError> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return Err(source_error(
+            importer,
+            source,
+            span.start as usize,
+            format!(
+                "unsupported module specifier `{specifier}`; use a relative import or `{RUNTIME_MODULE_ID}`"
+            ),
+        ));
+    }
+    if specifier.contains(['\\', '?', '#']) {
+        return Err(source_error(
+            importer,
+            source,
+            span.start as usize,
+            format!("module specifier `{specifier}` contains unsupported URL characters"),
+        ));
+    }
+
+    let importer_relative = importer.strip_prefix(root).map_err(|_| {
+        source_error(
+            importer,
+            source,
+            span.start as usize,
+            "the importing module is outside the project root",
+        )
+    })?;
+    let mut relative_base = importer_relative
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .to_path_buf();
+    for component in Path::new(specifier).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => relative_base.push(part),
+            Component::ParentDir => {
+                if !relative_base.pop() {
+                    return Err(source_error(
+                        importer,
+                        source,
+                        span.start as usize,
+                        format!("module import `{specifier}` escapes the project root"),
+                    ));
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(source_error(
+                    importer,
+                    source,
+                    span.start as usize,
+                    format!("module import `{specifier}` must stay inside the project root"),
+                ));
+            }
+        }
+    }
+
+    let candidates = import_candidates(root, &relative_base, type_only)
+        .map_err(|message| source_error(importer, source, span.start as usize, message))?;
+    for candidate in candidates {
+        if !candidate.is_file() {
+            continue;
+        }
+        let canonical = candidate
+            .canonicalize()
+            .map_err(|error| MyridError::io(&candidate, error))?;
+        if !canonical.starts_with(root) {
+            return Err(source_error(
+                importer,
+                source,
+                span.start as usize,
+                format!("module import `{specifier}` resolves outside the project root"),
+            ));
+        }
+        return Ok(canonical);
+    }
+
+    Err(source_error(
+        importer,
+        source,
+        span.start as usize,
+        format!(
+            "cannot resolve module `{specifier}`; supported candidates are .ts, .tsx, index.ts, and index.tsx"
+        ),
+    ))
+}
+
+fn import_candidates(root: &Path, base: &Path, type_only: bool) -> Result<Vec<PathBuf>, String> {
+    if base.to_string_lossy().ends_with(".d.ts") && !type_only {
+        return Err("declaration files may only be referenced by type-only imports".to_owned());
+    }
+    let extension = base.extension().and_then(|extension| extension.to_str());
+    let candidates = match extension {
+        Some("ts" | "tsx") => vec![root.join(base)],
+        Some("js") => vec![
+            root.join(base.with_extension("ts")),
+            root.join(base.with_extension("tsx")),
+        ],
+        Some("jsx") => vec![root.join(base.with_extension("tsx"))],
+        Some(extension) => {
+            return Err(format!(
+                "unsupported module extension `.{extension}`; only TypeScript source modules are supported"
+            ));
+        }
+        None => {
+            let mut candidates = vec![
+                root.join(base.with_extension("ts")),
+                root.join(base.with_extension("tsx")),
+                root.join(base.join("index.ts")),
+                root.join(base.join("index.tsx")),
+            ];
+            if type_only {
+                candidates.insert(2, root.join(base.with_extension("d.ts")));
+                candidates.push(root.join(base.join("index.d.ts")));
+            }
+            candidates
+        }
+    };
+    Ok(candidates)
+}
+
+fn source_type(path: &Path) -> Option<SourceType> {
+    match path.extension().and_then(|extension| extension.to_str()) {
+        Some("ts") => Some(SourceType::ts()),
+        Some("tsx") => Some(SourceType::tsx()),
+        _ => None,
+    }
+}
+
+fn module_id(root: &Path, path: &Path) -> Result<String, MyridError> {
+    let relative = path.strip_prefix(root).map_err(|_| {
+        MyridError::config(
+            path,
+            None,
+            "source module must resolve inside the configured project root",
+        )
+    })?;
+    Ok(relative
+        .components()
+        .filter_map(|component| match component {
+            Component::Normal(part) => Some(part.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("/"))
+}
+
+fn scan_project_sources(root: &Path, output: &Path) -> Result<BTreeSet<String>, MyridError> {
+    let output_relative = output.strip_prefix(root).ok();
+    let mut directories = vec![root.to_path_buf()];
+    let mut sources = BTreeSet::new();
+    while let Some(directory) = directories.pop() {
+        let mut entries = fs::read_dir(&directory)
+            .map_err(|error| MyridError::io(&directory, error))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|error| MyridError::io(&directory, error))?;
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let path = entry.path();
+            let relative = path.strip_prefix(root).map_err(|_| {
+                MyridError::config(&path, None, "source scan left the project root")
+            })?;
+            if output_relative.is_some_and(|output_relative| relative.starts_with(output_relative))
+            {
+                continue;
+            }
+            let file_type = entry
+                .file_type()
+                .map_err(|error| MyridError::io(&path, error))?;
+            if file_type.is_symlink() {
+                continue;
+            }
+            if file_type.is_dir() {
+                if matches!(entry.file_name().to_str(), Some(".git" | "node_modules")) {
+                    continue;
+                }
+                directories.push(path);
+                continue;
+            }
+            if !file_type.is_file() {
+                continue;
+            }
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "ts" || extension == "tsx")
+                && !path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().ends_with(".d.ts"))
+            {
+                sources.insert(module_id(root, &path)?);
+            }
+        }
+    }
+    Ok(sources)
+}
+
+fn source_error(
+    path: &Path,
+    source: &str,
+    offset: usize,
+    message: impl Into<String>,
+) -> MyridError {
+    MyridError::source(path, Some(source_location(source, offset)), message)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        fs,
+        path::PathBuf,
+        sync::atomic::{AtomicU64, Ordering},
+    };
+
+    use crate::config::discover_project;
+
+    use super::{ProjectGraph, build_graph};
+
+    static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "myrid-graph-test-{}-{}",
+                std::process::id(),
+                NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(path.join("src")).expect("create temporary project");
+            fs::write(path.join("myrid.toml"), "entry = \"src/main.tsx\"\n")
+                .expect("write project configuration");
+            fs::write(
+                path.join("src/main.tsx"),
+                "function App() { return <main />; }",
+            )
+            .expect("write app entry");
+            Self(path)
+        }
+
+        fn graph(&self) -> Result<ProjectGraph, crate::MyridError> {
+            build_graph(&discover_project(&self.0)?)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn resolves_extensionless_ts_tsx_and_index_imports() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { value } from './value'; import { view } from './views'; function App() { return <main />; }",
+        )
+        .expect("write entry");
+        fs::write(project.0.join("src/value.ts"), "export const value = 1;")
+            .expect("write TypeScript dependency");
+        fs::create_dir_all(project.0.join("src/views")).expect("create index directory");
+        fs::write(
+            project.0.join("src/views/index.tsx"),
+            "export const view = 'tsx module';",
+        )
+        .expect("write TSX dependency");
+
+        let graph = project.graph().expect("build module graph");
+        assert!(graph.modules.contains_key("src/value.ts"));
+        assert!(graph.modules.contains_key("src/views/index.tsx"));
+    }
+
+    #[test]
+    fn maps_explicit_javascript_specifiers_to_typescript_sources() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { value } from './value.js'; function App() { return <main>{value}</main>; }",
+        )
+        .expect("write entry");
+        fs::write(project.0.join("src/value.ts"), "export const value = 1;")
+            .expect("write TypeScript dependency");
+
+        let graph = project
+            .graph()
+            .expect("resolve a standard .js source specifier");
+        assert!(graph.modules.contains_key("src/value.ts"));
+    }
+
+    #[test]
+    fn records_cycles_and_duplicate_module_references_without_rejecting_them() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { left } from './left'; import './left.ts'; function App() { return <main>{left}</main>; }",
+        )
+        .expect("write entry");
+        fs::write(
+            project.0.join("src/left.ts"),
+            "import { right } from './right'; export const left = right;",
+        )
+        .expect("write left module");
+        fs::write(
+            project.0.join("src/right.ts"),
+            "import { left } from './left'; export const right = left;",
+        )
+        .expect("write right module");
+
+        let graph = project
+            .graph()
+            .expect("cycles are valid ECMAScript modules");
+        assert_eq!(graph.modules["src/main.tsx"].dependencies.len(), 3);
+        assert!(graph.modules["src/left.ts"].dependencies[0].target == "src/right.ts");
+        assert!(graph.modules["src/right.ts"].dependencies[0].target == "src/left.ts");
+    }
+
+    #[test]
+    fn reports_missing_imports_at_the_import_site() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { missing } from './missing';\nfunction App() { return <main />; }",
+        )
+        .expect("write entry");
+
+        let error = project.graph().expect_err("missing import should fail");
+        assert!(
+            error
+                .to_string()
+                .starts_with(&format!("{}:1:", project.0.join("src/main.tsx").display()))
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("cannot resolve module `./missing`")
+        );
+    }
+
+    #[test]
+    fn rejects_imports_that_escape_the_project_root() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import '../../outside'; function App() { return <main />; }",
+        )
+        .expect("write entry");
+
+        let error = project.graph().expect_err("escaping import should fail");
+        assert!(error.to_string().contains("escapes the project root"));
+    }
+
+    #[test]
+    fn checks_type_only_import_paths_against_the_project_root() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import type { Outside } from '../../outside'; function App() { return <main />; }",
+        )
+        .expect("write entry");
+
+        let error = project
+            .graph()
+            .expect_err("type-only imports still obey the root boundary");
+        assert!(error.to_string().contains("escapes the project root"));
+    }
+
+    #[test]
+    fn output_directory_sources_are_not_reported_as_unused() {
+        let project = TestDirectory::new();
+        fs::create_dir_all(project.0.join("dist")).expect("create output directory");
+        fs::write(
+            project.0.join("dist/generated.ts"),
+            "export const stale = true;",
+        )
+        .expect("write output module");
+        fs::write(
+            project.0.join("src/unused.ts"),
+            "export const unused = true;",
+        )
+        .expect("write unused module");
+
+        let graph = project.graph().expect("build graph");
+        assert_eq!(graph.unused_modules, ["src/unused.ts"]);
+    }
+}

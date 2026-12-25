@@ -85,13 +85,14 @@ order, then runs cleanup callbacks in reverse registration order. Cleanup failur
 while remaining callbacks still run. Disposing an owner or effect is idempotent, and disposed
 effects no longer run.
 
-The current compiler recognizes named imports from `@myrid/runtime` and emits relative imports to
-`./runtime.js`. It copies the first-party runtime source as a separate asset, without a general
-dependency resolver or bundler. Each generated module exports `mountApp(target)` and default
-exports the handle for its automatic `#app` mount. The mount creates a root owner, and generated
-event listeners register with that scope. Disposing the mounted handle releases listeners and
-effects and removes the generated root. A second mount on the same target disposes the previous
-Myrid mount first.
+The compiler resolves `@myrid/runtime` to a separate first-party runtime module. Project-local
+static imports and re-exports are resolved within the configured project root and emitted as native
+ES module references. Every reachable source module is emitted once, so shared dependencies are not
+copied into each entry. The compiler does not flatten modules into a custom bundle. The primary TSX
+entry exports `mountApp(target)` and default-exports the handle for its automatic `#app` mount. The
+mount creates a root owner, and generated event listeners register with that scope. Disposing the
+mounted handle releases listeners and effects and removes the generated root. A second mount on the
+same target disposes the previous Myrid mount first.
 
 Every JSX expression child gets one text node and one effect. The node is inserted once and
 subsequent effect runs set its `data`; the component body and parent DOM elements are not rebuilt.
@@ -111,15 +112,52 @@ dist/
 ├── index.html
 ├── manifest.json
 └── assets/
-    ├── runtime.<hash>.js
-    ├── app.<hash>.js
-    ├── common.<hash>.js
-    ├── routes/
-    ├── components/
-    └── styles/
+    ├── runtime.<sha256>.js
+    ├── app.<sha256>.js
+    ├── entries/
+    │   └── admin.<sha256>.js
+    └── modules/
+        └── src/shared.ts.<sha256>.js
 ```
 
-The exact chunk names and grouping are compiler decisions, not public guarantees until documented.
+Myrid currently keeps one output module per reachable TypeScript source file. `app` is the primary
+HTML entry; optional named entries are emitted under `assets/entries/`. Other source modules retain
+their project-relative path below `assets/modules/`. The first-party runtime has its own asset.
+Names include deterministic SHA-256 graph fingerprints: a dependency change updates the fingerprint
+of modules that depend on it, and all members of a circular dependency group share that group's
+fingerprint input. The manifest's `sha256` fields hash the final emitted bytes. These files are
+ordinary JavaScript ES modules and rely on the browser's native module loader for caching and cycle
+semantics.
+
+The version 1 manifest is deliberately small:
+
+| Field | Contents |
+| --- | --- |
+| `schema_version` | Integer schema version, currently `1`. |
+| `entrypoints` | Name to `{ module, file }` mapping. The `app` entry is referenced from `index.html`. |
+| `modules` | Source ID, output file, final-byte SHA-256, dependencies, re-exports, entry names, and a `shared` flag. |
+| `runtime` | `{ file, sha256 }` for the independent first-party runtime, or `null`. |
+| `analysis` | `unused_modules`, `duplicate_dependencies`, and `circular_dependencies`. |
+
+Source IDs are normalized paths relative to the project root. The runtime dependency uses the ID
+`@myrid/runtime`. The build leaves unrelated files in the output directory, including old assets
+from a prior layout; a clean deployment should publish only current manifest assets or build into a
+fresh output directory.
+
+The resolver supports explicit `.ts` and `.tsx` paths, extensionless `.ts` then `.tsx`, and index
+resolution in the order `index.ts` then `index.tsx`. Explicit `.js` specifiers resolve to `.ts` then
+`.tsx` source files, and `.jsx` specifiers resolve to `.tsx`. Only relative project imports and
+`@myrid/runtime` are supported. Imports that leave the configured project root, including through a
+symlink, fail with a source-located diagnostic. Package resolution and dynamic imports are not
+implemented. Type-only imports are stripped by Oxc and do not become browser graph edges, but local
+type-only paths are still checked against the project root.
+
+Additional named entries can be declared alongside the primary `entry` in `myrid.toml`. The HTML
+shell loads only `app`; other entries are independent ESM entry files available through the
+manifest. The build reports modules reachable from multiple runtime entries as shared. It lists
+source files that are not reachable from any runtime entry (type-only imports do not count) but
+does not tree-shake exports inside a reachable module. Valid static cycles remain intact and are listed as strongly connected groups in
+`analysis.circular_dependencies`.
 
 Initial delivery modes may include:
 
@@ -129,7 +167,10 @@ Initial delivery modes may include:
 
 Do not assume that more or smaller chunks are always better. Account for round-trip latency, bandwidth, cache hits, dependency reuse, chunk size, request overhead, and expected navigation. Network Information API support is not universal; all adaptive logic needs capability detection and a reliable fallback. Start with correct static ES-module loading before adding adaptive heuristics.
 
-Use content-hashed filenames for immutable assets. The HTML shell should revalidate so it can point to the latest asset manifest. Long-lived immutable caching is suitable for versioned hashed assets. The build manifest should describe emitted files and dependencies so hosting integrations can serve them correctly.
+The HTML shell should revalidate so it can point to the latest entry asset. Long-lived immutable
+caching is suitable for versioned hashed assets. The build manifest describes emitted files,
+dependencies, graph sharing, and final-byte hashes so hosting integrations can serve and invalidate
+them correctly.
 
 A missing asset must return a real 404, not the SPA HTML fallback.
 

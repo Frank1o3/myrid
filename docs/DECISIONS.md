@@ -90,19 +90,27 @@ Reuse VS Code's TypeScript support initially. Add Myrid-specific VS Code feature
 Use Oxc 0.164.0 for TSX parsing and JavaScript expression printing in the first compiler slice.
 Myrid validates the supported component subset and lowers JSX directly to DOM operations; it does
 not use Oxc's React-oriented JSX transform or generate React runtime calls. Keep TypeScript type
-checking as a separate invocation of TypeScript tooling.
+checking as a separate invocation of TypeScript tooling. Use Oxc's TypeScript transformer for
+type-syntax removal in ordinary project modules, with its JSX transform explicitly disabled. JSX
+lowering for the primary entry remains Myrid-owned.
 
 The Oxc Rust crates are MIT licensed and support TSX parsing. This release requires Rust 1.98, so
 the workspace declares `rust-version = "1.98"` instead of leaving that dependency requirement
-implicit. The parser and code generator are compiled into the Rust CLI; they add no browser runtime
-dependency. Revisit the version and MSRV together if a later Oxc release or a different parser
-changes compatibility or maintenance trade-offs.
+implicit. The parser, visitor, semantic builder, transformer, and code generator are compiled into
+the Rust CLI; they add no browser runtime dependency. The transformer increases compiler build work
+and is used only for TypeScript syntax removal and static syntax diagnostics. Revisit the version
+and MSRV together if a later Oxc release or a different parser changes compatibility or maintenance
+trade-offs.
 
 Use Serde 1.0 with TOML 1.2.3 to deserialize the small local project configuration into a typed
 structure. The standard library has no TOML parser. Both crates are MIT / Apache-2.0 licensed and
 remain build-time dependencies; they are not included in generated browser assets. Oxc's related
 Rust crates are MIT licensed and increase compiler build work, but likewise add no browser runtime
 weight.
+
+Use Serde JSON for deterministic manifest serialization and SHA-2 0.10 for SHA-256 asset and
+manifest fingerprints. JSON serialization and SHA-256 have no standard-library implementation.
+Both dependencies are build-only and MIT / Apache-2.0 licensed; neither enters browser output.
 
 ## D-015: Reactive runtime API and targeted expression updates
 
@@ -146,6 +154,28 @@ it does not define general component composition or nested component mount seman
 
 This lifecycle milestone precedes project-graph bundling in the roadmap because deterministic
 ownership and cleanup are prerequisites for safely adding independently loaded features later.
+
+## D-018: Static project graph and native module output
+
+**Status: Provisional — Milestone 4 foundation**
+
+Represent each reachable local `.ts` or `.tsx` file as a graph module. Static imports and
+re-exports create edges; `@myrid/runtime` is a separate first-party graph dependency. Resolve only
+relative project paths plus the runtime specifier. Extensionless resolution checks `.ts`, `.tsx`,
+`index.ts`, then `index.tsx`; explicit `.js` and `.jsx` map to TypeScript source equivalents.
+Canonical paths must remain inside the project root. Do not add npm package resolution in this
+milestone.
+
+Emit one ordinary browser ES module for each reachable source file and preserve import/export
+boundaries, including valid cycles. Do not create a concatenated module format or execute modules
+inside Myrid. Additional named entries are configured under `[entries]`; the existing `entry` stays
+the primary `app` entry used by `index.html`. Dynamic imports and route splitting remain future work.
+
+The version 1 manifest records named entries, emitted module relationships, the separate runtime,
+and graph analysis for unused source files, duplicate references, shared modules, and circular
+groups. Asset names use a deterministic transitive graph fingerprint, while manifest `sha256`
+fields identify the final emitted bytes. Output files from earlier builds are not deleted
+automatically because the output directory may contain user-managed files.
 
 ## Open questions to resolve with working examples
 

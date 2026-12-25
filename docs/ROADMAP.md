@@ -49,15 +49,28 @@ Application and component lifecycle work is tracked in Milestone 3.
 composition, component-local mount semantics, and restoration of content replaced at mount time are
 not part of this milestone.
 
-## Milestone 4 — Project graph and modular bundling
+## Milestone 4 — Project graph and modular output
 
-- Build an explicit dependency graph.
-- Resolve local modules and exports.
-- Add static dependency deduplication and safe tree shaking where supported.
-- Emit hashed ES modules and a manifest.
-- Add dynamic route/feature imports and cache-friendly asset names.
+- [x] Build a deterministic graph of reachable local TypeScript and TSX modules, static imports,
+  re-exports, configured entries, and the first-party runtime.
+- [x] Resolve relative imports with explicit/extensionless/index rules and reject root escapes.
+- [x] Identify shared and unused source modules, duplicate references, and circular dependency
+  groups without rejecting valid cycles.
+- [x] Emit one content-fingerprinted browser ES module per reachable source module and preserve
+  native import/export boundaries.
+- [x] Generate a versioned manifest with entry files, module relationships, final-byte hashes, and
+  graph analysis.
+- [x] Support additional named entries using `[entries]` in `myrid.toml`.
+- [ ] Add export-level validation and tree shaking after module semantics are broader.
+- [ ] Add dynamic route/feature imports as part of route-level loading work.
 
-**Exit criteria:** two routes build as independent chunks; navigating to the second route loads its chunk without a document reload; repeat navigation can reuse cached modules.
+**Status:** The static project-graph foundation is implemented. General component composition,
+package resolution, dynamic imports, route navigation, and export-level tree shaking remain outside
+this milestone.
+
+**Exit criteria:** multiple named entries can share local modules; output is deterministic and
+browser-native; missing and escaping imports receive source-located diagnostics; cycles and module
+relationships are represented in the manifest.
 
 ## Milestone 5 — SPA router and static deployment
 

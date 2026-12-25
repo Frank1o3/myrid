@@ -1,4 +1,7 @@
-use std::path::{Component, Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Component, Path, PathBuf},
+};
 
 use serde::Deserialize;
 
@@ -10,6 +13,8 @@ const CONFIG_FILE: &str = "myrid.toml";
 #[serde(deny_unknown_fields)]
 pub(crate) struct ProjectConfig {
     pub(crate) entry: PathBuf,
+    #[serde(default)]
+    pub(crate) entries: BTreeMap<String, PathBuf>,
     #[serde(default = "default_output")]
     pub(crate) output: PathBuf,
 }
@@ -20,7 +25,9 @@ fn default_output() -> PathBuf {
 
 #[derive(Debug)]
 pub(crate) struct DiscoveredProject {
+    pub(crate) root_path: PathBuf,
     pub(crate) entry_path: PathBuf,
+    pub(crate) entrypoints: BTreeMap<String, PathBuf>,
     pub(crate) output_path: PathBuf,
 }
 
@@ -46,43 +53,78 @@ pub(crate) fn discover_project(project_dir: &Path) -> Result<DiscoveredProject, 
         MyridError::config(&config_path, location, error.to_string())
     })?;
 
-    let entry_relative = validate_relative_path(&config_path, &config.entry, "entry point")?;
-    let entry_path = root.join(entry_relative);
-    let canonical_entry = entry_path
-        .canonicalize()
-        .map_err(|error| MyridError::io(&entry_path, error))?;
-    if !canonical_entry.starts_with(&root) {
-        return Err(MyridError::config(
-            &config_path,
-            None,
-            "entry point must resolve inside the project directory",
-        ));
-    }
-    if !canonical_entry.is_file() {
-        return Err(MyridError::config(
-            &config_path,
-            None,
-            "entry point must be a file",
-        ));
-    }
-    if canonical_entry
-        .extension()
-        .is_none_or(|extension| extension != "tsx")
-    {
-        return Err(MyridError::config(
-            &config_path,
-            None,
-            "the initial compiler accepts a .tsx entry point",
-        ));
+    let entry_path = resolve_entry_path(&root, &config_path, &config.entry, true)?;
+    let mut entrypoints = BTreeMap::from([("app".to_owned(), entry_path.clone())]);
+    for (name, entry) in config.entries {
+        if name == "app"
+            || name.is_empty()
+            || !name.chars().all(|character| {
+                character.is_ascii_alphanumeric() || character == '_' || character == '-'
+            })
+        {
+            return Err(MyridError::config(
+                &config_path,
+                None,
+                format!(
+                    "entry name `{name}` must contain only ASCII letters, digits, `_`, or `-`, and cannot be `app`"
+                ),
+            ));
+        }
+        let entry_path = resolve_entry_path(&root, &config_path, &entry, false)?;
+        entrypoints.insert(name, entry_path);
     }
 
     let output_relative = validate_relative_path(&config_path, &config.output, "output directory")?;
     let output_path = resolve_output_path(&root, &config_path, &output_relative)?;
 
     Ok(DiscoveredProject {
-        entry_path: canonical_entry,
+        root_path: root,
+        entry_path,
+        entrypoints,
         output_path,
     })
+}
+
+fn resolve_entry_path(
+    root: &Path,
+    config_path: &Path,
+    value: &Path,
+    require_tsx: bool,
+) -> Result<PathBuf, MyridError> {
+    let relative = validate_relative_path(config_path, value, "entry point")?;
+    let path = root.join(relative);
+    let canonical = path
+        .canonicalize()
+        .map_err(|error| MyridError::io(&path, error))?;
+    if !canonical.starts_with(root) {
+        return Err(MyridError::config(
+            config_path,
+            None,
+            "entry point must resolve inside the project directory",
+        ));
+    }
+    if !canonical.is_file() {
+        return Err(MyridError::config(
+            config_path,
+            None,
+            "entry point must be a file",
+        ));
+    }
+    let extension = canonical.extension().and_then(|value| value.to_str());
+    let supported = if require_tsx {
+        extension == Some("tsx")
+    } else {
+        matches!(extension, Some("ts" | "tsx"))
+    };
+    if !supported {
+        let message = if require_tsx {
+            "the primary `entry` must point to a .tsx file"
+        } else {
+            "additional entries must point to .ts or .tsx files"
+        };
+        return Err(MyridError::config(config_path, None, message));
+    }
+    Ok(canonical)
 }
 
 fn validate_relative_path(
@@ -110,18 +152,32 @@ fn resolve_output_path(
     config_path: &Path,
     output_relative: &Path,
 ) -> Result<PathBuf, MyridError> {
+    if output_relative == Path::new(".") {
+        return Err(MyridError::config(
+            config_path,
+            None,
+            "output directory must be a project-local subdirectory, not the project root",
+        ));
+    }
     let requested = root.join(output_relative);
     if requested.exists() {
         let canonical = requested
             .canonicalize()
             .map_err(|error| MyridError::io(&requested, error))?;
-        if canonical.starts_with(root) {
+        if canonical == root {
+            return Err(MyridError::config(
+                config_path,
+                None,
+                "output directory must be a project-local subdirectory, not the project root",
+            ));
+        }
+        if canonical.starts_with(root) && canonical.is_dir() {
             return Ok(canonical);
         }
         return Err(MyridError::config(
             config_path,
             None,
-            "output directory must resolve inside the project directory",
+            "output directory must be a directory inside the project directory",
         ));
     }
 
@@ -204,6 +260,31 @@ mod tests {
                 .join("dist")
         );
         assert!(discovered.entry_path.ends_with("src/main.tsx"));
+        assert_eq!(
+            discovered.entrypoints.get("app"),
+            Some(&discovered.entry_path)
+        );
+    }
+
+    #[test]
+    fn discovers_named_additional_entrypoints() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("myrid.toml"),
+            "entry = \"src/main.tsx\"\n[entries]\nadmin = \"src/admin.ts\"\n",
+        )
+        .expect("write configuration");
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "function App() { return <main />; }",
+        )
+        .expect("write app entry");
+        fs::write(project.0.join("src/admin.ts"), "export const admin = true;")
+            .expect("write admin entry");
+
+        let discovered = discover_project(&project.0).expect("discover project entries");
+        assert!(discovered.entrypoints["admin"].ends_with("src/admin.ts"));
+        assert!(discovered.entrypoints["app"].ends_with("src/main.tsx"));
     }
 
     #[test]
@@ -221,6 +302,24 @@ mod tests {
                 .to_string()
                 .contains("entry point must be a non-empty relative path")
         );
+    }
+
+    #[test]
+    fn rejects_the_project_root_as_the_output_directory() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("myrid.toml"),
+            "entry = \"src/main.tsx\"\noutput = \".\"\n",
+        )
+        .expect("write configuration");
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "function App() { return <main />; }",
+        )
+        .expect("write entry");
+
+        let error = discover_project(&project.0).expect_err("project root is not an output dir");
+        assert!(error.to_string().contains("project-local subdirectory"));
     }
 
     #[test]

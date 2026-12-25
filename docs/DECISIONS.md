@@ -108,17 +108,16 @@ weight.
 
 **Status: Provisional — Milestone 2 runtime slice**
 
-The first runtime package exports `signal(initialValue)`, `effect(callback)`, and `onCleanup`.
-Signals use explicit `get`, `set`, and `update` operations. Effects execute synchronously, track
-dependencies dynamically, and return a disposer. Cleanup callbacks run before an effect reruns and
-when it is disposed. Effects created by an active effect are owned by that effect. The compiler
-lowers every JSX expression child to a persistent DOM text node updated by one effect; it does not
-rerun the component or reconcile a virtual DOM.
+The first runtime package exports `signal(initialValue)`, `effect(callback)`, `onCleanup`, and
+`createOwner`. Signals use explicit `get`, `set`, and `update` operations. Effects execute
+synchronously, track dependencies dynamically, and return a disposer. Cleanup callbacks run
+before an effect reruns and when it is disposed. Effects created by an active effect are owned by
+that effect. The compiler lowers every JSX expression child to a persistent DOM text node updated
+by one effect; it does not rerun the component or reconcile a virtual DOM.
 
 The compiler accepts named imports from `@myrid/runtime`, rewrites them to a relative asset import,
-and emits the runtime as a separate file. Runtime ownership is deliberately limited to nested
-effects. Component mount/unmount ownership and event-listener disposal remain open for a later
-component lifecycle design.
+and emits the runtime as a separate file. The lifecycle extension in D-017 adds application root
+ownership and event-listener disposal without changing this fine-grained update model.
 
 ## D-016: JavaScript package workspace and runtime type checking
 
@@ -130,10 +129,28 @@ generated browser output do not depend on the TypeScript package. `npm run typec
 separate validation command; type checking is not integrated into `myrid build` and is not implied
 by successful TSX parsing or transformation.
 
+## D-017: Application owner scopes and mounted handles
+
+**Status: Provisional — Milestone 3 lifecycle foundation**
+
+Use an explicit `createOwner` scope for effects, nested scopes, cleanups, and listeners. Disposal
+aborts listeners first, disposes children in reverse creation order, and then runs cleanup
+callbacks in reverse registration order. It attempts every cleanup and is idempotent. Native
+`AbortController` removes owner-scoped event listeners.
+
+The compiler-generated module exports `mountApp(target)` and default-exports the handle for its
+automatic `#app` mount. The handle's `dispose()` releases the root owner and removes generated DOM.
+Mounting again on the same target disposes the prior Myrid mount. Existing target children are
+replaced during mounting and are not restored on disposal. This establishes one application owner;
+it does not define general component composition or nested component mount semantics.
+
+This lifecycle milestone precedes project-graph bundling in the roadmap because deterministic
+ownership and cleanup are prerequisites for safely adding independently loaded features later.
+
 ## Open questions to resolve with working examples
 
-1. Component mount/unmount ownership and disposal of event listeners.
-2. Broader JSX transform strategy and TSX subset beyond the Milestone 1 proof.
+1. General component composition and component-local ownership semantics.
+2. Broader JSX transform strategy and TSX subset beyond the initial compiler proof.
 3. Whether to keep Oxc as the long-term parser/code-generation dependency as its API evolves.
 4. CSS scoping and utility-class strategy.
 5. Route declaration and chunk-boundary controls.

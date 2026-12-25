@@ -22,7 +22,7 @@ The roadmap is deliberately milestone-based. Do not start every subsystem at onc
 
 **Exit criteria:** a tiny example compiles and runs in a browser without React. Include golden tests for generated output and at least one browser smoke test if the environment supports it.
 
-## Milestone 2 — Component and runtime foundation
+## Milestone 2 — Reactive runtime and targeted updates
 
 - [x] Add a separate first-party browser runtime with signals, effects, dynamic dependency tracking,
   effect disposal, cleanup callbacks, and nested-effect ownership.
@@ -30,15 +30,26 @@ The roadmap is deliberately milestone-based. Do not start every subsystem at onc
   expression children backed by stable text nodes and targeted updates.
 - [x] Keep event bindings in static DOM creation and verify they update reactive state without
   duplicate registration.
-- [ ] Define general component invocation, child/property semantics, component ownership, unmount
-  disposal, and event-listener lifecycle behavior.
+- [ ] Define general component invocation and child/property semantics.
 
-**Status:** The reactive runtime and counter slice are implemented and browser-smoke tested. The
-broader milestone remains incomplete: the compiler still invokes one `App` function once, and
-there is no component mount/unmount lifecycle for disposing an application's effects or event
-listeners. Runtime effect subscriptions can be disposed through the returned disposer.
+**Status:** The reactive runtime and counter slice are implemented and browser-smoke tested.
+Application and component lifecycle work is tracked in Milestone 3.
 
-## Milestone 3 — Project graph and modular bundling
+## Milestone 3 — Lifecycle and ownership infrastructure
+
+- [x] Add root and nested owner scopes for effects, nested scopes, cleanup callbacks, and listeners.
+- [x] Define deterministic recursive disposal, cleanup ordering, idempotence, and cleanup error
+  handling.
+- [x] Add a mounted application handle, remove generated DOM on disposal, and dispose the prior
+  Myrid mount when mounting again on the same target.
+- [x] Register generated event listeners with the application owner and remove them on disposal.
+- [x] Test runtime ownership and actual browser mount, unmount, and remount behavior.
+
+**Status:** The application-level lifecycle foundation is implemented. General component
+composition, component-local mount semantics, and restoration of content replaced at mount time are
+not part of this milestone.
+
+## Milestone 4 — Project graph and modular bundling
 
 - Build an explicit dependency graph.
 - Resolve local modules and exports.
@@ -48,7 +59,7 @@ listeners. Runtime effect subscriptions can be disposed through the returned dis
 
 **Exit criteria:** two routes build as independent chunks; navigating to the second route loads its chunk without a document reload; repeat navigation can reuse cached modules.
 
-## Milestone 4 — SPA router and static deployment
+## Milestone 5 — SPA router and static deployment
 
 - Add client-side route matching and navigation.
 - Define loading, error, and not-found behavior.
@@ -57,7 +68,7 @@ listeners. Runtime effect subscriptions can be disposed through the returned dis
 
 **Exit criteria:** direct navigation to application routes works with a proper host fallback; missing assets still return 404.
 
-## Milestone 5 — Styling pipeline and developer server
+## Milestone 6 — Styling pipeline and developer server
 
 - Support external CSS and a clearly defined component style strategy.
 - Add file watching and incremental rebuilds.
@@ -66,7 +77,7 @@ listeners. Runtime effect subscriptions can be disposed through the returned dis
 
 **Exit criteria:** editing a component or stylesheet updates the preview and reports useful errors without confusing development and production output.
 
-## Milestone 6 — First-party communication libraries
+## Milestone 7 — First-party communication libraries
 
 - Add typed wrappers for Fetch, WebSocket, EventSource, and Streams.
 - Define cancellation, timeout, errors, auth hooks, and reconnection semantics.
@@ -74,7 +85,7 @@ listeners. Runtime effect subscriptions can be disposed through the returned dis
 
 **Exit criteria:** examples use the first-party client without Axios and handle failure states predictably.
 
-## Milestone 7 — FastAPI integration
+## Milestone 8 — FastAPI integration
 
 - Create an independently installable Python package.
 - Serve compiled static output and implement explicit SPA fallback behavior.
@@ -83,7 +94,7 @@ listeners. Runtime effect subscriptions can be disposed through the returned dis
 
 **Exit criteria:** a documented FastAPI example serves the static SPA and its API/WebSocket endpoints without coupling FastAPI to the compiler.
 
-## Milestone 8 — Optimization, adaptive delivery, and reporting
+## Milestone 9 — Optimization, adaptive delivery, and reporting
 
 - Add benchmark fixtures and baseline measurements.
 - Implement additional safe optimization passes.
@@ -93,7 +104,7 @@ listeners. Runtime effect subscriptions can be disposed through the returned dis
 
 **Exit criteria:** repeatable benchmarks, documented semantic guarantees, and a tested fallback when connection-quality signals are unavailable.
 
-## Milestone 9 — Editor and ecosystem tooling
+## Milestone 10 — Editor and ecosystem tooling
 
 - Add Myrid VS Code commands, snippets, diagnostics, and project helpers.
 - Add an LSP if framework-specific language intelligence warrants it.

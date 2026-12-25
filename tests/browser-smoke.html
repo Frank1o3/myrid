@@ -9,7 +9,7 @@
     <div id="app"></div>
     <p id="result">Running browser smoke test…</p>
     <script type="module">
-      import { effect, onCleanup, signal } from "../packages/myrid-runtime/src/index.js";
+      import { createOwner, effect, onCleanup, signal } from "../packages/myrid-runtime/src/index.js";
 
       const result = document.querySelector("#result");
       const assert = (condition, message) => {
@@ -134,7 +134,26 @@
         }
         assert(cleanupOutsideEffectFailed, "onCleanup accepted a call outside an effect");
 
-        await import("../examples/hello/dist/assets/app.js");
+        const ownedButton = document.createElement("button");
+        let ownedListenerCalls = 0;
+        let ownedCleanups = 0;
+        const listenerOwner = createOwner((owner) => {
+          owner.listen(ownedButton, "click", () => {
+            ownedListenerCalls += 1;
+          });
+          owner.onCleanup(() => {
+            ownedCleanups += 1;
+          });
+        });
+        ownedButton.click();
+        listenerOwner.dispose();
+        listenerOwner.dispose();
+        ownedButton.click();
+        assert(ownedListenerCalls === 1, "owner disposal did not remove its event listener");
+        assert(ownedCleanups === 1, "owner cleanup did not execute exactly once");
+
+        const appModule = await import("../examples/hello/dist/assets/app.js");
+        const mountedApp = appModule.default;
         const countElement = document.querySelector("#count");
         const button = document.querySelector("#increment");
         assert(countElement !== null, "compiled count element was not rendered");
@@ -150,7 +169,23 @@
         button.click();
         assert(dynamicText.data === "2", "click registered a duplicate event listener");
 
-        result.textContent = "PASS: signals, effects, cleanup, errors, stable DOM, and event updates";
+        const appRoot = document.querySelector("#app");
+        const replacementApp = appModule.mountApp(appRoot);
+        assert(!dynamicText.isConnected, "replacing a mount did not remove the previous app DOM");
+        mountedApp.dispose();
+        mountedApp.dispose();
+        const replacementButton = document.querySelector("#increment");
+        const replacementText = [...document.querySelector("#count").childNodes]
+          .find((node) => node.nodeType === Node.TEXT_NODE && node.data === "0");
+        assert(replacementButton instanceof HTMLButtonElement, "replacement app did not mount");
+        assert(replacementText instanceof Text, "replacement app did not create its reactive text node");
+        replacementButton.click();
+        assert(replacementText.data === "1", "replacement app event handler did not update state");
+        replacementApp.dispose();
+        replacementApp.dispose();
+        assert(appRoot.childNodes.length === 0, "unmount did not remove the generated app DOM");
+
+        result.textContent = "PASS: ownership, cleanup, listener disposal, mount/unmount, and reactive DOM";
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;
         console.error(error);

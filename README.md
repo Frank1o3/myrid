@@ -71,7 +71,8 @@ cargo run -p myrid-cli -- build examples/hello
 For a browser smoke check, build the example, serve the repository root with
 `python3 -m http.server 8765`, and open `http://127.0.0.1:8765/tests/browser-smoke.html`. The page
 checks the runtime primitives, then imports the generated counter and verifies that clicks update
-one existing text node without replacing its parent or registering duplicate handlers.
+one existing text node without replacing its parent or registering duplicate handlers. It also
+checks listener cleanup, repeated disposal, DOM removal, and remounting.
 
 The example project uses this `myrid.toml` configuration:
 
@@ -87,17 +88,17 @@ examples/hello/dist/
 ├── index.html
 └── assets/
     ├── app.js
-    └── runtime.js  # emitted when needed
+    └── runtime.js  # first-party owner and reactive runtime
 ```
 
-The current TSX subset accepts named imports of `signal`, `effect`, and `onCleanup` from
+The current TSX subset accepts named imports of `signal`, `effect`, `onCleanup`, and `createOwner` from
 `@myrid/runtime`, one synchronous `App` function with no parameters, local initialized `const`
 declarations, and one returned intrinsic JSX element. Nested intrinsic elements, JSX text,
 JavaScript expression children, quoted string attributes, `className`, and `onClick` / `onInput`
 bindings are supported. Each expression child is placed in a stable text node and evaluated by a
 reactive effect; changing a dependency updates that node without rebuilding its parent or
-reregistering event handlers. Static DOM creation and event registration happen once when `App`
-is invoked. Whitespace-only formatting nodes are omitted, standard character references in JSX
+reregistering event handlers. Static DOM creation and event registration happen once per mount.
+Whitespace-only formatting nodes are omitted, standard character references in JSX
 text and quoted attributes are decoded, and isolated surrogate references are rejected.
 
 This is a subset of standard TSX syntax, not full TypeScript support. Nested/custom components,
@@ -115,9 +116,19 @@ npm run typecheck:example
 
 The runtime package is `packages/myrid-runtime`. The Rust compiler resolves the supported package
 specifier to `./runtime.js` and copies that first-party source into the output assets directory;
-this is explicit single-package resolution, not general dependency bundling. The current effect
-disposer and `onCleanup` hooks provide the base for ownership, but components do not yet have a
-mount/unmount lifecycle and event listeners are not individually disposable.
+this is explicit single-package resolution, not general dependency bundling. Each generated module
+exports `mountApp(target)` and default-exports the handle for its automatic `#app` mount. Calling
+`dispose()` releases owned effects, listeners, and cleanups and removes the generated root. A second
+mount on the same target disposes the previous Myrid mount first.
+
+Owner cleanup order is deterministic: event listeners are aborted first, child effects and owner
+scopes are disposed in reverse creation order, then cleanup callbacks run in reverse registration
+order. All callbacks run even when one throws. Runtime unit tests use Node's built-in test runner;
+the browser smoke page also checks actual DOM removal and remount behavior:
+
+```sh
+npm run test:runtime
+```
 
 The Rust workspace uses edition 2024 and declares Rust 1.98 as its minimum version because the
 selected Oxc 0.164 parser and code generator require it. Oxc parses standard TSX; Myrid validates

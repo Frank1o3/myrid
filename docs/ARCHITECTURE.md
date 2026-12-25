@@ -73,23 +73,32 @@ The initial rendering strategy is fine-grained reactivity and targeted DOM opera
 
 ### Implemented runtime slice
 
-`packages/myrid-runtime` is an independent ESM package with `signal`, `effect`, and `onCleanup`
-exports. A signal exposes `get`, `set`, and `update`. Effects run synchronously, track reads made
-during their current run, refresh dependencies on rerun, and return a disposer. Cleanup callbacks
-run before reruns and on disposal. Effects created while another effect callback is running are
-owned by that effect and disposed when the owner reruns or is disposed. Failures are surfaced to
-the caller; a failing subscriber does not prevent other subscribers to the same signal from
-running.
+`packages/myrid-runtime` is an independent ESM package with `signal`, `effect`, `onCleanup`, and
+`createOwner` exports. A signal exposes `get`, `set`, and `update`. Effects run synchronously, track
+reads made during their current run, refresh dependencies on rerun, and return a disposer. Owner
+scopes own effects, nested scopes, cleanup callbacks, and event listeners. Effects and scopes
+created inside an effect are owned by that effect; work created in an owner callback or `run` is
+owned by the scope.
+
+Disposal aborts owned event listeners first, recursively disposes children in reverse creation
+order, then runs cleanup callbacks in reverse registration order. Cleanup failures are collected
+while remaining callbacks still run. Disposing an owner or effect is idempotent, and disposed
+effects no longer run.
 
 The current compiler recognizes named imports from `@myrid/runtime` and emits relative imports to
-`./runtime.js`. It copies the first-party runtime source as a separate asset when needed, without a
-general dependency resolver or bundler. Every JSX expression child gets one text node and one
-effect. The node is inserted once and subsequent effect runs set its `data`; the component body,
-parent DOM elements, and event registrations are not rebuilt.
+`./runtime.js`. It copies the first-party runtime source as a separate asset, without a general
+dependency resolver or bundler. Each generated module exports `mountApp(target)` and default
+exports the handle for its automatic `#app` mount. The mount creates a root owner, and generated
+event listeners register with that scope. Disposing the mounted handle releases listeners and
+effects and removes the generated root. A second mount on the same target disposes the previous
+Myrid mount first.
 
-This slice does not yet establish component ownership, unmount disposal, event-listener cleanup, or
-general child/property semantics. `onCleanup` and nested effect ownership are runtime foundations
-for those later boundaries, not a complete lifecycle system.
+Every JSX expression child gets one text node and one effect. The node is inserted once and
+subsequent effect runs set its `data`; the component body and parent DOM elements are not rebuilt.
+
+This is application-level ownership, not general component composition. It does not add independent
+component instances, props, or declarative child semantics. The mount replaces existing children
+of its target; disposing it removes its generated root and does not restore replaced content.
 
 Never require Node.js APIs in browser runtime packages.
 

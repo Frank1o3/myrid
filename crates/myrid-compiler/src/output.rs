@@ -15,15 +15,14 @@ pub struct BuildReport {
     pub javascript: std::path::PathBuf,
     /// Absolute path to the generated HTML document.
     pub html: std::path::PathBuf,
-    /// Absolute path to the copied browser runtime, when the entry module uses it.
+    /// Absolute path to the copied browser runtime used by the generated mount.
     pub runtime: Option<std::path::PathBuf>,
 }
 
 /// Compile a project containing a `myrid.toml` file into static browser output.
 ///
-/// The output consists of `index.html`, `assets/app.js`, and `assets/runtime.js`
-/// when the entry module uses Myrid's runtime. Existing output files with those
-/// exact names are replaced; other files are left alone.
+/// The output consists of `index.html`, `assets/app.js`, and `assets/runtime.js`.
+/// Existing output files with those exact names are replaced; other files are left alone.
 pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, MyridError> {
     let project = discover_project(project_dir.as_ref())?;
     let source = fs::read_to_string(&project.entry_path)
@@ -122,7 +121,7 @@ mod tests {
         let javascript = fs::read_to_string(report.javascript).expect("read generated JS");
         assert!(html.contains("./assets/app.js"));
         assert!(javascript.contains("__myridDocument.createElement(\"main\")"));
-        assert!(report.runtime.is_none());
+        assert!(report.runtime.is_some());
         for forbidden in ["React", "require(", "process.", "Buffer", "node:"] {
             assert!(
                 !javascript.contains(forbidden),
@@ -145,8 +144,11 @@ mod tests {
         assert_eq!(runtime, project.0.join("dist/assets/runtime.js"));
         let javascript = fs::read_to_string(report.javascript).expect("read generated JS");
         assert!(javascript.contains("from \"./runtime.js\""));
+        assert!(javascript.contains("export { __myridMountApp as mountApp };"));
+        assert!(javascript.contains("export default __myridMountApp();"));
         let runtime_source = fs::read_to_string(runtime).expect("read copied runtime");
         assert!(runtime_source.contains("export function signal"));
         assert!(runtime_source.contains("export function effect"));
+        assert!(runtime_source.contains("export function createOwner"));
     }
 }

@@ -54,7 +54,10 @@ pub(crate) fn compile_tsx(
             Statement::ImportDeclaration(import) => {
                 let names = validate_runtime_import(source_path, source, import)?;
                 for (_, local) in &names {
-                    if matches!(local.as_str(), "App" | "document" | "Error" | "String") {
+                    if matches!(
+                        local.as_str(),
+                        "App" | "document" | "Error" | "String" | "WeakMap" | "Object"
+                    ) {
                         return Err(source_error(
                             source_path,
                             source,
@@ -232,14 +235,31 @@ pub(crate) fn compile_tsx(
         .flatten()
         .find(|(imported, _)| imported == "effect")
         .map(|(_, local)| local.clone());
+    let imported_create_owner = runtime_imports
+        .iter()
+        .flatten()
+        .find(|(imported, _)| imported == "createOwner")
+        .map(|(_, local)| local.clone());
     let has_imported_effect = imported_effect.is_some();
+    let has_imported_create_owner = imported_create_owner.is_some();
     let effect_name = imported_effect
         .clone()
         .unwrap_or_else(|| unique_name("__myridEffect", &mut used_names));
-    let component_name = unique_name("__myridApp", &mut used_names);
+    let owner_name = imported_create_owner
+        .clone()
+        .unwrap_or_else(|| unique_name("__myridCreateOwner", &mut used_names));
+    let component_name = unique_name("__myridMountApp", &mut used_names);
     let document_name = unique_name("__myridDocument", &mut used_names);
     let error_name = unique_name("__myridError", &mut used_names);
     let string_name = unique_name("__myridString", &mut used_names);
+    let registry_name = unique_name("__myridMountedTargets", &mut used_names);
+    let target_name = unique_name("__myridTarget", &mut used_names);
+    let previous_name = unique_name("__myridPrevious", &mut used_names);
+    let root_name = unique_name("__myridRoot", &mut used_names);
+    let scope_name = unique_name("__myridScope", &mut used_names);
+    let owner_handle_name = unique_name("__myridOwner", &mut used_names);
+    let disposed_name = unique_name("__myridDisposed", &mut used_names);
+    let application_name = unique_name("__myridApplication", &mut used_names);
     let mut emitter = Emitter {
         source_path,
         source,
@@ -247,14 +267,22 @@ pub(crate) fn compile_tsx(
         next_id: 0,
         used_names,
         effect_name: effect_name.clone(),
+        scope_name: scope_name.clone(),
         document_name: document_name.clone(),
         string_name: string_name.clone(),
-        needs_runtime: !runtime_imports.is_empty(),
+        needs_runtime: true,
         needs_effect: false,
     };
-    emitter
-        .output
-        .push_str(&format!("function {component_name}() {{\n"));
+    emitter.output.push_str(&format!(
+        "function {component_name}({target_name} = {document_name}.querySelector(\"#app\")) {{\n\
+             if ({target_name} === null) {{\n\
+               throw new {error_name}(\"Myrid could not find the #app mount element.\");\n\
+             }}\n\
+             const {previous_name} = {registry_name}.get({target_name});\n\
+             if ({previous_name} !== undefined) {previous_name}.dispose();\n\
+             let {root_name};\n\
+             const {owner_handle_name} = {owner_name}(({scope_name}) => {{\n"
+    ));
     for statement in declarations {
         let Statement::VariableDeclaration(declaration) = statement else {
             unreachable!("declarations were validated above");
@@ -269,16 +297,29 @@ pub(crate) fn compile_tsx(
         emitter.push_expression(declarator.init.as_ref().expect("initializer was validated"));
         emitter.output.push_str(";\n");
     }
-    let target_name = emitter.next_name("target");
-    emitter.output.push_str(&format!(
-        "const {target_name} = {document_name}.querySelector(\"#app\");\n\
-         if ({target_name} === null) {{\n\
-           throw new {error_name}(\"Myrid could not find the #app mount element.\");\n\
-         }}\n"
-    ));
     let root = emitter.emit_element(root_element)?;
     emitter.output.push_str(&format!(
-        "{target_name}.replaceChildren({root});\n}}\n{component_name}();\n"
+        "{root_name} = {root};\n\
+         {target_name}.replaceChildren({root_name});\n\
+         {scope_name}.onCleanup(() => {root_name}.remove());\n\
+         }});\n\
+         let {disposed_name} = false;\n\
+         const {application_name} = Object.freeze({{\n\
+           dispose() {{\n\
+             if ({disposed_name}) return;\n\
+             {disposed_name} = true;\n\
+             try {{ {owner_handle_name}.dispose(); }} finally {{\n\
+               if ({registry_name}.get({target_name}) === {application_name}) {{\n\
+                 {registry_name}.delete({target_name});\n\
+               }}\n\
+             }}\n\
+           }}\n\
+         }});\n\
+         {registry_name}.set({target_name}, {application_name});\n\
+         return {application_name};\n\
+       }}\n\
+       export {{ {component_name} as mountApp }};\n\
+       export default {component_name}();\n"
     ));
 
     let mut javascript = String::new();
@@ -296,13 +337,18 @@ pub(crate) fn compile_tsx(
         }
         javascript.push_str(" } from \"./runtime.js\";\n");
     }
+    if !has_imported_create_owner {
+        javascript.push_str(&format!(
+            "import {{ createOwner as {owner_name} }} from \"./runtime.js\";\n"
+        ));
+    }
     if emitter.needs_effect && !has_imported_effect {
         javascript.push_str(&format!(
             "import {{ effect as {effect_name} }} from \"./runtime.js\";\n"
         ));
     }
     javascript.push_str(&format!(
-        "const {document_name} = document;\nconst {error_name} = Error;\n"
+        "const {document_name} = document;\nconst {error_name} = Error;\nconst {registry_name} = new WeakMap();\n"
     ));
     if emitter.needs_effect {
         javascript.push_str(&format!("const {string_name} = String;\n"));
@@ -399,7 +445,10 @@ fn validate_runtime_import(
             ));
         };
         let imported_name = imported.name.to_string();
-        if !matches!(imported_name.as_str(), "signal" | "effect" | "onCleanup") {
+        if !matches!(
+            imported_name.as_str(),
+            "signal" | "effect" | "onCleanup" | "createOwner"
+        ) {
             return Err(source_error(
                 source_path,
                 source,
@@ -477,6 +526,7 @@ struct Emitter<'a> {
     next_id: usize,
     used_names: HashSet<String>,
     effect_name: String,
+    scope_name: String,
     document_name: String,
     string_name: String,
     needs_runtime: bool,
@@ -539,7 +589,8 @@ impl Emitter<'_> {
                 self.ensure_javascript_expression(expression)?;
                 let event = if name == "onClick" { "click" } else { "input" };
                 self.output.push_str(&format!(
-                    "{element_name}.addEventListener({}, ",
+                    "{}.listen({element_name}, {}, ",
+                    self.scope_name,
                     js_string(event)
                 ));
                 self.push_expression(expression);
@@ -730,7 +781,8 @@ mod tests {
 
         assert!(output.contains("__myridDocument.createElement(\"main\")"));
         assert!(output.contains(".data = __myridString((1 + 2))"));
-        assert!(output.contains("addEventListener(\"click\", () => alert(\"hi\"))"));
+        assert!(output.contains("__myridScope.listen("));
+        assert!(output.contains("\"click\", () => alert(\"hi\")"));
         for forbidden in ["React", "require(", "process.", "Buffer", "node:"] {
             assert!(
                 !output.contains(forbidden),
@@ -800,16 +852,36 @@ mod tests {
         assert!(
             compiled
                 .javascript
+                .contains("import { createOwner as __myridCreateOwner } from \"./runtime.js\";")
+        );
+        assert!(
+            compiled
+                .javascript
                 .contains("import { effect as __myridEffect } from \"./runtime.js\";")
         );
         assert!(
             compiled
                 .javascript
-                .contains("__myridEffect(() => { text2.data = __myridString((count.get())); });"),
+                .contains("__myridEffect(() => { text1.data = __myridString((count.get())); });"),
             "generated JavaScript:\n{}",
             compiled.javascript
         );
-        assert!(compiled.javascript.contains("element1.appendChild(text2);"));
+        assert!(compiled.javascript.contains("element0.appendChild(text1);"));
+        assert!(
+            compiled
+                .javascript
+                .contains("export { __myridMountApp as mountApp };")
+        );
+        assert!(
+            compiled
+                .javascript
+                .contains("export default __myridMountApp();")
+        );
+        assert!(
+            compiled
+                .javascript
+                .contains("__myridScope.onCleanup(() => __myridRoot.remove());")
+        );
     }
 
     #[test]
@@ -832,6 +904,29 @@ mod tests {
             .expect_err("runtime aliases must not shadow generated DOM access");
         assert!(error.to_string().starts_with("src/main.tsx:1:"));
         assert!(error.to_string().contains("conflicts with a component"));
+    }
+
+    #[test]
+    fn uses_an_explicit_runtime_owner_import_without_adding_a_duplicate() {
+        let source = "import { createOwner as own } from '@myrid/runtime';\nfunction App() { return <main />; }";
+        let compiled =
+            compile_tsx(Path::new("src/main.tsx"), source).expect("compile explicit owner import");
+
+        assert!(
+            compiled
+                .javascript
+                .contains("import { createOwner as own } from \"./runtime.js\";")
+        );
+        assert!(
+            !compiled
+                .javascript
+                .contains("createOwner as __myridCreateOwner")
+        );
+        assert!(
+            compiled
+                .javascript
+                .contains("const __myridOwner = own((__myridScope) => {")
+        );
     }
 
     #[test]

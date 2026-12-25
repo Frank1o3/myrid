@@ -5,6 +5,7 @@
     "packages/*"
   ],
   "scripts": {
+    "test:runtime": "npm --workspace @myrid/runtime run test",
     "typecheck:runtime": "npm --workspace @myrid/runtime run typecheck",
     "typecheck:example": "tsc --noEmit --strict --jsx preserve examples/hello/src/myrid-jsx.d.ts examples/hello/src/main.tsx"
   },

@@ -2,13 +2,34 @@
 
 /** @typedef {() => void} Cleanup */
 
+/** @typedef {OwnerScopeState | EffectObserver} OwnerNode */
+
+/**
+ * @typedef {object} OwnerScope
+ * @property {(callback: () => void) => void} run
+ * @property {(cleanup: Cleanup) => void} onCleanup
+ * @property {(target: EventTarget, type: string, listener: EventListenerOrEventListenerObject, options?: AddEventListenerOptions) => void} listen
+ * @property {() => void} dispose
+ */
+
+/**
+ * @typedef {object} OwnerScopeState
+ * @property {"owner"} kind
+ * @property {OwnerNode | null} owner
+ * @property {Set<OwnerNode>} children
+ * @property {Cleanup[]} cleanups
+ * @property {AbortController} abortController
+ * @property {boolean} disposed
+ */
+
 /**
  * @typedef {object} EffectObserver
+ * @property {"effect"} kind
  * @property {() => void} callback
  * @property {Set<Set<EffectObserver>>} dependencies
  * @property {Cleanup[]} cleanups
- * @property {Set<EffectObserver>} children
- * @property {EffectObserver | null} owner
+ * @property {Set<OwnerNode>} children
+ * @property {OwnerNode | null} owner
  * @property {boolean} running
  * @property {boolean} pending
  * @property {boolean} disposed
@@ -22,6 +43,9 @@ const MAX_SYNCHRONOUS_EFFECT_RUNS = 100;
 
 /** @type {EffectObserver | null} */
 let activeObserver = null;
+
+/** @type {OwnerNode | null} */
+let activeOwner = null;
 
 /**
  * Create a signal with an explicit getter and setter.
@@ -68,10 +92,82 @@ export function signal(initialValue) {
 }
 
 /**
+ * Create an owner scope and synchronously run its setup callback within it.
+ * Nested scopes and effects created by the callback belong to the returned scope.
+ *
+ * Disposal aborts owned event listeners first, disposes children in reverse
+ * creation order, then runs cleanup callbacks in reverse registration order.
+ * All cleanup work is attempted even when an earlier cleanup throws.
+ *
+ * @param {(owner: OwnerScope) => void} callback
+ * @returns {OwnerScope}
+ */
+export function createOwner(callback) {
+  if (typeof callback !== "function") {
+    throw new TypeError("createOwner expects a setup callback.");
+  }
+  if (activeOwner?.disposed) {
+    throw new Error("Cannot create an owner inside a disposed owner.");
+  }
+
+  const parent = activeOwner;
+  /** @type {OwnerScopeState} */
+  const state = {
+    kind: "owner",
+    owner: parent,
+    children: new Set(),
+    cleanups: [],
+    abortController: new AbortController(),
+    disposed: false,
+  };
+  parent?.children.add(state);
+
+  /** @type {OwnerScope} */
+  const owner = Object.freeze({
+    run(task) {
+      assertOwnerActive(state);
+      return runInOwner(state, task);
+    },
+    onCleanup(cleanup) {
+      assertOwnerActive(state);
+      validateCleanup(cleanup);
+      state.cleanups.push(cleanup);
+    },
+    listen(target, type, listener, options) {
+      assertOwnerActive(state);
+      target.addEventListener(type, listener, {
+        ...options,
+        signal: state.abortController.signal,
+      });
+    },
+    dispose() {
+      disposeOwner(state);
+    },
+  });
+
+  try {
+    runInOwner(state, () => callback(owner));
+  } catch (error) {
+    try {
+      disposeOwner(state);
+    } catch (cleanupError) {
+      throw new AggregateError(
+        [error, cleanupError],
+        "Myrid owner setup and cleanup both failed.",
+      );
+    }
+    throw error;
+  }
+
+  return owner;
+}
+
+/**
  * Run a callback immediately and track the signals it reads.
  *
- * Effects created during another effect are owned by that effect and are
- * disposed before their owner reruns or is disposed.
+ * Effects created during an effect callback belong to that effect. Effects
+ * created in an owner setup or `run` callback belong to that owner instead.
+ * Child effects and cleanup callbacks are released before each rerun.
  *
  * @param {() => void} callback
  * @returns {() => void} A disposer for this effect.
@@ -80,13 +176,14 @@ export function effect(callback) {
   if (typeof callback !== "function") {
     throw new TypeError("effect expects a function.");
   }
-  if (activeObserver?.disposed) {
-    throw new Error("Cannot create an effect inside a disposed effect.");
+  if (activeOwner?.disposed) {
+    throw new Error("Cannot create an effect inside a disposed owner.");
   }
 
-  const owner = activeObserver;
+  const owner = activeOwner;
   /** @type {EffectObserver} */
   const observer = {
+    kind: "effect",
     callback,
     dependencies: new Set(),
     cleanups: [],
@@ -118,18 +215,44 @@ export function effect(callback) {
 }
 
 /**
- * Register cleanup for the current effect run.
+ * Register cleanup for the currently running effect or owner callback.
  *
  * @param {Cleanup} cleanup
  */
 export function onCleanup(cleanup) {
+  validateCleanup(cleanup);
+  if (activeOwner === null || activeOwner.disposed) {
+    throw new Error("onCleanup must be called while a Myrid owner or effect is running.");
+  }
+  activeOwner.cleanups.push(cleanup);
+}
+
+/** @param {OwnerScopeState} owner */
+function assertOwnerActive(owner) {
+  if (owner.disposed) {
+    throw new Error("Cannot use a disposed Myrid owner.");
+  }
+}
+
+/** @param {unknown} cleanup */
+function validateCleanup(cleanup) {
   if (typeof cleanup !== "function") {
-    throw new TypeError("onCleanup expects a function.");
+    throw new TypeError("cleanup registration expects a function.");
   }
-  if (activeObserver === null || activeObserver.disposed) {
-    throw new Error("onCleanup must be called while a Myrid effect is running.");
+}
+
+/** @param {OwnerScopeState} owner @param {() => void} callback */
+function runInOwner(owner, callback) {
+  const previousOwner = activeOwner;
+  const previousObserver = activeObserver;
+  activeOwner = owner;
+  activeObserver = null;
+  try {
+    callback();
+  } finally {
+    activeOwner = previousOwner;
+    activeObserver = previousObserver;
   }
-  activeObserver.cleanups.push(cleanup);
 }
 
 /** @param {EffectObserver} observer */
@@ -158,25 +281,22 @@ function runObserver(observer) {
       for (const dependency of observer.dependencies) dependency.delete(observer);
       observer.dependencies.clear();
 
-      for (const child of [...observer.children]) {
-        captureError(() => child.dispose(), errors);
-      }
-      observer.children.clear();
+      disposeChildren(observer, errors);
+      runCleanups(observer.cleanups, errors);
 
-      for (const cleanup of observer.cleanups.splice(0)) {
-        captureError(() => runCleanup(cleanup), errors);
-      }
-
-      if (observer.disposed) break;
+      if (observer.disposed || errors.length > 0) break;
 
       const previousObserver = activeObserver;
+      const previousOwner = activeOwner;
       activeObserver = observer;
+      activeOwner = observer;
       try {
         observer.callback();
       } catch (error) {
         errors.push(error);
       } finally {
         activeObserver = previousObserver;
+        activeOwner = previousOwner;
       }
       if (errors.length > 0) break;
     } while (observer.pending && !observer.disposed);
@@ -194,30 +314,71 @@ function disposeObserver(observer) {
   /** @type {unknown[]} */
   const errors = [];
 
-  for (const child of [...observer.children]) {
-    captureError(() => child.dispose(), errors);
-  }
-  observer.children.clear();
+  disposeChildren(observer, errors);
 
   for (const dependency of observer.dependencies) dependency.delete(observer);
   observer.dependencies.clear();
 
-  for (const cleanup of observer.cleanups.splice(0)) {
-    captureError(() => runCleanup(cleanup), errors);
-  }
+  runCleanups(observer.cleanups, errors);
 
   observer.owner?.children.delete(observer);
   throwCaptured(errors, "One or more Myrid effect cleanups failed.");
 }
 
+/** @param {OwnerScopeState} owner */
+function disposeOwner(owner) {
+  if (owner.disposed) return;
+  owner.disposed = true;
+  /** @type {unknown[]} */
+  const errors = [];
+
+  try {
+    owner.abortController.abort();
+  } catch (error) {
+    errors.push(error);
+  }
+
+  disposeChildren(owner, errors);
+  runCleanups(owner.cleanups, errors);
+  owner.owner?.children.delete(owner);
+  throwCaptured(errors, "One or more Myrid owner cleanups failed.");
+}
+
+/** @param {OwnerNode} owner @param {unknown[]} errors */
+function disposeChildren(owner, errors) {
+  for (const child of [...owner.children].reverse()) {
+    captureError(() => disposeNode(child), errors);
+  }
+  owner.children.clear();
+}
+
+/** @param {OwnerNode} node */
+function disposeNode(node) {
+  if (node.kind === "effect") {
+    disposeObserver(node);
+  } else {
+    disposeOwner(node);
+  }
+}
+
+/** @param {Cleanup[]} cleanups @param {unknown[]} errors */
+function runCleanups(cleanups, errors) {
+  for (const cleanup of cleanups.splice(0).reverse()) {
+    captureError(() => runCleanup(cleanup), errors);
+  }
+}
+
 /** @param {Cleanup} cleanup */
 function runCleanup(cleanup) {
   const previousObserver = activeObserver;
+  const previousOwner = activeOwner;
   activeObserver = null;
+  activeOwner = null;
   try {
     cleanup();
   } finally {
     activeObserver = previousObserver;
+    activeOwner = previousOwner;
   }
 }
 

@@ -17,6 +17,16 @@ pub(crate) struct ProjectConfig {
     pub(crate) entries: BTreeMap<String, PathBuf>,
     #[serde(default = "default_output")]
     pub(crate) output: PathBuf,
+    #[serde(default)]
+    pub(crate) mode: BuildMode,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum BuildMode {
+    Development,
+    #[default]
+    Production,
 }
 
 fn default_output() -> PathBuf {
@@ -29,6 +39,7 @@ pub(crate) struct DiscoveredProject {
     pub(crate) entry_path: PathBuf,
     pub(crate) entrypoints: BTreeMap<String, PathBuf>,
     pub(crate) output_path: PathBuf,
+    pub(crate) mode: BuildMode,
 }
 
 pub(crate) fn discover_project(project_dir: &Path) -> Result<DiscoveredProject, MyridError> {
@@ -82,6 +93,7 @@ pub(crate) fn discover_project(project_dir: &Path) -> Result<DiscoveredProject, 
         entry_path,
         entrypoints,
         output_path,
+        mode: config.mode,
     })
 }
 

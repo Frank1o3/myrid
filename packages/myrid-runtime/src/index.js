@@ -39,7 +39,19 @@
 
 /** @template T @typedef {{get: () => T, set: (value: T) => void, update: (updater: (current: T) => T) => void}} Signal */
 
+/** @typedef {(parent: ParentNode) => void} ChildMount */
+
+/** @typedef {Readonly<Record<symbol, ChildMount>>} ChildContent */
+
+/** @typedef {{dispose: () => void}} MountedApplication */
+
+/** @template P @typedef {(props: P) => Node} Component */
+
 const MAX_SYNCHRONOUS_EFFECT_RUNS = 100;
+const MYRID_CHILD = Symbol("myrid.child");
+
+/** @type {WeakMap<Element, MountedApplication>} */
+const mountedTargets = new WeakMap();
 
 /** @type {EffectObserver | null} */
 let activeObserver = null;
@@ -225,6 +237,310 @@ export function onCleanup(cleanup) {
     throw new Error("onCleanup must be called while a Myrid owner or effect is running.");
   }
   activeOwner.cleanups.push(cleanup);
+}
+
+/**
+ * Wrap a lazy child-rendering callback as opaque Myrid child content.
+ *
+ * @param {ChildMount} mountCallback
+ * @returns {ChildContent}
+ */
+export function createChildren(mountCallback) {
+  if (typeof mountCallback !== "function") {
+    throw new TypeError("createChildren expects a mounting callback.");
+  }
+  return Object.freeze({ [MYRID_CHILD]: mountCallback });
+}
+
+/**
+ * Mount a component into a DOM target with an independent root owner scope.
+ * Mounting again on the same target disposes the prior Myrid mount first.
+ *
+ * @template {Record<string, any>} P
+ * @param {Component<P>} component
+ * @param {Element | null} [target]
+ * @param {P} [props]
+ * @returns {MountedApplication}
+ */
+export function mount(component, target = document.querySelector("#app"), props) {
+  if (typeof component !== "function") {
+    throw new TypeError("Myrid component must be a function.");
+  }
+  if (target === null) {
+    throw new Error("Myrid could not find the #app mount element.");
+  }
+  const previous = mountedTargets.get(target);
+  if (previous !== undefined) {
+    previous.dispose();
+  }
+
+  /** @type {Node | undefined} */
+  let root;
+  const owner = createOwner((scope) => {
+    const rendered = component(props ?? /** @type {P} */ ({}));
+    if (!(rendered instanceof Node)) {
+      throw new TypeError("Myrid component must return a DOM Node.");
+    }
+    root = rendered;
+    target.replaceChildren(root);
+    scope.onCleanup(() => removeNode(rendered));
+  });
+
+  let disposed = false;
+  /** @type {MountedApplication} */
+  const application = Object.freeze({
+    dispose() {
+      if (disposed) return;
+      disposed = true;
+      try {
+        owner.dispose();
+      } finally {
+        if (mountedTargets.get(target) === application) {
+          mountedTargets.delete(target);
+        }
+      }
+    },
+  });
+  mountedTargets.set(target, application);
+  return application;
+}
+
+/**
+ * Invoke a component inside its own child owner scope and return its DOM node.
+ * Partial work created before a thrown error is disposed automatically.
+ *
+ * @template {Record<string, any>} P
+ * @param {Component<P>} component
+ * @param {P} [props]
+ * @returns {Node}
+ */
+export function renderComponent(component, props) {
+  if (typeof component !== "function") {
+    throw new TypeError("Myrid component must be a function.");
+  }
+  /** @type {Node | undefined} */
+  let root;
+  createOwner((scope) => {
+    const rendered = component(props ?? /** @type {P} */ ({}));
+    if (!(rendered instanceof Node)) {
+      throw new TypeError("Myrid component must return a DOM Node.");
+    }
+    root = rendered;
+    scope.onCleanup(() => removeNode(rendered));
+  });
+  return /** @type {Node} */ (root);
+}
+
+/**
+ * Attach an event listener owned by the active component owner or effect.
+ * Nullish listeners are ignored so optional handler props work safely.
+ *
+ * @param {EventTarget} target
+ * @param {string} type
+ * @param {EventListenerOrEventListenerObject | null | undefined} listener
+ * @param {AddEventListenerOptions} [options]
+ */
+export function listen(target, type, listener, options) {
+  if (listener === null || listener === undefined) return;
+  if (
+    typeof listener !== "function" &&
+    (typeof listener !== "object" || typeof listener.handleEvent !== "function")
+  ) {
+    throw new TypeError("Myrid event listener must be a function or EventListenerObject.");
+  }
+  if (activeOwner === null || activeOwner.disposed) {
+    throw new Error("Myrid event listeners must be registered inside an active owner or effect.");
+  }
+  if (activeOwner.kind === "owner") {
+    target.addEventListener(type, listener, {
+      ...options,
+      signal: activeOwner.abortController.signal,
+    });
+    return;
+  }
+  const controller = new AbortController();
+  target.addEventListener(type, listener, {
+    ...options,
+    signal: controller.signal,
+  });
+  activeOwner.cleanups.push(() => controller.abort());
+}
+
+/**
+ * Update a DOM property or attribute directly without rebuilding the element.
+ *
+ * @param {Element} element
+ * @param {string} name
+ * @param {unknown} value
+ */
+export function setProp(element, name, value) {
+  if (name === "value") {
+    const next = value === null || value === undefined ? "" : String(value);
+    const control = /** @type {HTMLInputElement} */ (element);
+    if (control.value !== next) {
+      control.value = next;
+    }
+    return;
+  }
+  if (name === "checked") {
+    /** @type {HTMLInputElement} */ (element).checked = Boolean(value);
+    return;
+  }
+  if (
+    name === "disabled" ||
+    name === "hidden" ||
+    name === "required" ||
+    name === "multiple" ||
+    name === "selected" ||
+    name === "readOnly"
+  ) {
+    const enabled = Boolean(value);
+    const attributeName = name === "readOnly" ? "readonly" : name;
+    if (name in element) {
+      /** @type {Record<string, unknown>} */ (/** @type {unknown} */ (element))[name] = enabled;
+    }
+    if (enabled) {
+      element.setAttribute(attributeName, "");
+    } else {
+      element.removeAttribute(attributeName);
+    }
+    return;
+  }
+  if (value === null || value === undefined || value === false) {
+    element.removeAttribute(name);
+    return;
+  }
+  if (value === true) {
+    element.setAttribute(name, "");
+    return;
+  }
+  element.setAttribute(name, String(value));
+}
+
+/**
+ * Insert a reactive expression, DOM node, or lazy child content into a parent
+ * node using one persistent text marker node.
+ *
+ * @param {ParentNode} parent
+ * @param {() => unknown} getter
+ */
+export function insert(parent, getter) {
+  if (typeof getter !== "function") {
+    throw new TypeError("insert expects a getter function.");
+  }
+  const marker = document.createTextNode("");
+  parent.appendChild(marker);
+
+  /** @type {Node[]} */
+  let mountedNodes = [];
+  /** @type {OwnerScope[]} */
+  let childOwners = [];
+
+  const clearMounted = () => {
+    /** @type {unknown[]} */
+    const errors = [];
+    if (childOwners.length > 0) {
+      const owners = childOwners;
+      childOwners = [];
+      for (const owner of owners.reverse()) {
+        captureError(() => owner.dispose(), errors);
+      }
+    }
+    if (mountedNodes.length > 0) {
+      const nodes = mountedNodes;
+      mountedNodes = [];
+      for (const node of nodes) {
+        captureError(() => removeNode(node), errors);
+      }
+    }
+    throwCaptured(errors, "One or more Myrid child cleanups failed.");
+  };
+
+  effect(() => {
+    onCleanup(clearMounted);
+    const value = getter();
+    if (isChildContent(value)) {
+      if (marker.data !== "") marker.data = "";
+      const fragment = document.createDocumentFragment();
+      childOwners.push(
+        createOwner(() => {
+          value[MYRID_CHILD](fragment);
+        }),
+      );
+      mountedNodes = [...fragment.childNodes];
+      marker.parentNode?.insertBefore(fragment, marker);
+      return;
+    }
+    if (value instanceof Node) {
+      if (marker.data !== "") marker.data = "";
+      mountedNodes =
+        value instanceof DocumentFragment ? [...value.childNodes] : [value];
+      marker.parentNode?.insertBefore(value, marker);
+      return;
+    }
+    if (Array.isArray(value)) {
+      if (marker.data !== "") marker.data = "";
+      const fragment = document.createDocumentFragment();
+      mountArrayInto(value, fragment, childOwners);
+      mountedNodes = [...fragment.childNodes];
+      marker.parentNode?.insertBefore(fragment, marker);
+      return;
+    }
+    const next =
+      value === null || value === undefined || typeof value === "boolean"
+        ? ""
+        : String(value);
+    if (marker.data !== next) {
+      marker.data = next;
+    }
+  });
+}
+
+/**
+ * Recursively append array child items (matching `MyridChildren`) into a fragment.
+ *
+ * @param {readonly unknown[]} items
+ * @param {DocumentFragment} fragment
+ * @param {OwnerScope[]} childOwners
+ */
+function mountArrayInto(items, fragment, childOwners) {
+  for (const item of items) {
+    if (item === null || item === undefined || typeof item === "boolean") {
+      continue;
+    }
+    if (Array.isArray(item)) {
+      mountArrayInto(item, fragment, childOwners);
+      continue;
+    }
+    if (isChildContent(item)) {
+      childOwners.push(
+        createOwner(() => {
+          item[MYRID_CHILD](fragment);
+        }),
+      );
+      continue;
+    }
+    if (item instanceof Node) {
+      fragment.appendChild(item);
+      continue;
+    }
+    fragment.appendChild(document.createTextNode(String(item)));
+  }
+}
+
+/** @param {unknown} value @returns {value is ChildContent} */
+function isChildContent(value) {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    MYRID_CHILD in value &&
+    typeof /** @type {Record<symbol, unknown>} */ (value)[MYRID_CHILD] === "function"
+  );
+}
+
+/** @param {Node} node */
+function removeNode(node) {
+  node.parentNode?.removeChild(node);
 }
 
 /** @param {OwnerScopeState} owner */

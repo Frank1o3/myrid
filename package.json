@@ -6,8 +6,10 @@
   ],
   "scripts": {
     "test:runtime": "npm --workspace @myrid/runtime run test",
+    "test:file-sizes": "node --test scripts/check-file-sizes.test.mjs",
+    "check:file-sizes": "node scripts/check-file-sizes.mjs",
     "typecheck:runtime": "npm --workspace @myrid/runtime run typecheck",
-    "typecheck:example": "tsc --noEmit --strict --jsx preserve examples/hello/src/myrid-jsx.d.ts examples/hello/src/main.tsx"
+    "typecheck:example": "tsc --noEmit --strict --jsx preserve --module ESNext --moduleResolution bundler --target ES2022 examples/hello/src/css-modules.d.ts examples/hello/src/myrid-jsx.d.ts examples/hello/src/main.tsx examples/hello/src/components/Button.tsx examples/hello/src/components/Card.tsx examples/hello/src/components/CounterReadout.tsx"
   },
   "devDependencies": {
     "typescript": "7.1.2"

@@ -23,12 +23,24 @@ impl TestDirectory {
             "entry = \"src/main.tsx\"\noutput = \"dist\"\n",
         )
         .expect("write project config");
-        fs::copy(
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello/src/main.tsx"),
-            path.join("src/main.tsx"),
-        )
-        .expect("copy golden source");
+        let source_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello/src");
+        copy_dir(&source_root, &path.join("src"));
         Self(path)
+    }
+}
+
+fn copy_dir(from: &std::path::Path, to: &std::path::Path) {
+    fs::create_dir_all(to).expect("create golden target directory");
+    for entry in fs::read_dir(from).expect("read golden source directory") {
+        let entry = entry.expect("read golden entry");
+        let source = entry.path();
+        let target = to.join(entry.file_name());
+        if entry.file_type().expect("read entry type").is_dir() {
+            copy_dir(&source, &target);
+        } else {
+            fs::copy(source, target).expect("copy golden source file");
+        }
     }
 }
 

@@ -9,7 +9,18 @@
     <div id="app"></div>
     <p id="result">Running browser smoke test…</p>
     <script type="module">
-      import { createOwner, effect, onCleanup, signal } from "../packages/myrid-runtime/src/index.js";
+      import {
+        createChildren,
+        createOwner,
+        effect,
+        insert,
+        listen,
+        mount,
+        onCleanup,
+        renderComponent,
+        setProp,
+        signal,
+      } from "../packages/myrid-runtime/src/index.js";
 
       const result = document.querySelector("#result");
       const assert = (condition, message) => {
@@ -156,12 +167,44 @@
         const manifestResponse = await fetch(new URL("manifest.json", buildRoot));
         assert(manifestResponse.ok, "generated manifest was not served");
         const manifest = await manifestResponse.json();
+        assert(manifest.schema_version === 2, "generated manifest did not use CSS schema version 2");
+        assert(manifest.entrypoints.app.stylesheets.length >= 3, "app stylesheet dependencies were not recorded");
+        for (const file of manifest.entrypoints.app.stylesheets) {
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = new URL(file, buildRoot);
+          await new Promise((resolve, reject) => {
+            link.addEventListener("load", resolve, { once: true });
+            link.addEventListener("error", () => reject(new Error(`stylesheet failed to load: ${link.href}`)), { once: true });
+            document.head.append(link);
+          });
+        }
         const appModule = await import(new URL(manifest.entrypoints.app.file, buildRoot));
         const mountedApp = appModule.default;
         const countElement = document.querySelector("#count");
         const button = document.querySelector("#increment");
+        const card = document.querySelector("section");
         assert(countElement !== null, "compiled count element was not rendered");
         assert(button instanceof HTMLButtonElement, "compiled increment button was not rendered");
+        assert(card instanceof HTMLElement, "compiled CSS Module card was not rendered");
+        const cardSharedClass = [...card.classList].find((name) => name.endsWith("__shared"));
+        const buttonSharedClass = [...button.classList].find((name) => name.endsWith("__shared"));
+        assert(cardSharedClass && buttonSharedClass && cardSharedClass !== buttonSharedClass,
+          "same-name CSS Module classes collided across components");
+        assert(getComputedStyle(card).borderTopWidth === "2px", "CSS Module card styles were not applied");
+        assert(getComputedStyle(button).backgroundColor === "rgb(38, 92, 154)",
+          "CSS Module button styles were not applied");
+        assert(getComputedStyle(document.body).fontFamily.includes("system-ui"),
+          "global stylesheet styles were not applied");
+        const appStylesheet = manifest.stylesheets.find((stylesheet) => stylesheet.id === "src/styles/global.css");
+        assert(appStylesheet?.imports.includes("src/styles/tokens.css"),
+          "CSS @import relationship was not recorded");
+        assert(appStylesheet.assets.length === 0, "global CSS unexpectedly reported media assets");
+        const cardStylesheet = manifest.stylesheets.find((stylesheet) => stylesheet.id === "src/components/Card.module.css");
+        assert(cardStylesheet?.assets.length === 1, "CSS url() asset was not recorded");
+        const cardCssResponse = await fetch(new URL(cardStylesheet.file, buildRoot));
+        const cardCss = await cardCssResponse.text();
+        assert(cardCss.includes("../media/"), "CSS url() was not rewritten to a hashed media asset");
         const dynamicText = [...countElement.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.data === "0");
         assert(dynamicText instanceof Text, "dynamic expression did not produce a text node");
         const originalParent = dynamicText.parentNode;
@@ -189,7 +232,231 @@
         replacementApp.dispose();
         assert(appRoot.childNodes.length === 0, "unmount did not remove the generated app DOM");
 
-        result.textContent = "PASS: ownership, cleanup, listener disposal, mount/unmount, and reactive DOM";
+        // Component composition, independent lifecycle, lazy children, signal props, and error cleanup.
+        const instanceAHost = document.createElement("div");
+        const instanceBHost = document.createElement("div");
+        const disposedLog = [];
+        let unrelatedRuns = 0;
+        const unrelatedSignal = signal("x");
+        effect(() => {
+          unrelatedSignal.get();
+          unrelatedRuns += 1;
+        });
+
+        function CounterWidget(props) {
+          const local = signal(props.initial);
+          const root = document.createElement("div");
+          const out = document.createElement("span");
+          const btn = document.createElement("button");
+          btn.textContent = "+";
+          listen(btn, "click", () => local.update((n) => n + 1));
+          insert(out, () => `${props.name}:${local.get()}:${props.shared.get()}`);
+          onCleanup(() => disposedLog.push(props.name));
+          root.append(out, btn);
+          return root;
+        }
+
+        const sharedCount = signal(10);
+        const handleA = mount(CounterWidget, instanceAHost, { name: "A", initial: 1, shared: sharedCount });
+        const handleB = mount(CounterWidget, instanceBHost, { name: "B", initial: 5, shared: sharedCount });
+        assert(instanceAHost.textContent === "A:1:10+", "instance A did not mount");
+        assert(instanceBHost.textContent === "B:5:10+", "instance B did not mount");
+        instanceAHost.querySelector("button").click();
+        assert(instanceAHost.textContent === "A:2:10+", "instance A local signal failed");
+        assert(instanceBHost.textContent === "B:5:10+", "instance B leaked state from A");
+        sharedCount.set(20);
+        assert(instanceAHost.textContent === "A:2:20+", "signal prop did not update instance A");
+        assert(instanceBHost.textContent === "B:5:20+", "signal prop did not update instance B");
+        assert(unrelatedRuns === 1, "unrelated signal reran unexpectedly");
+
+        handleA.dispose();
+        handleA.dispose();
+        assert(instanceAHost.childNodes.length === 0, "disposing A did not remove A DOM");
+        assert(disposedLog.length === 1 && disposedLog[0] === "A", "disposing A did not run cleanup once");
+        instanceBHost.querySelector("button").click();
+        assert(instanceBHost.textContent === "B:6:20+", "disposing A affected unrelated instance B");
+        handleB.dispose();
+        assert(disposedLog.length === 2 && disposedLog[1] === "B", "disposing B did not run cleanup once");
+
+        // Lazy children: unmounted slot never runs; mounted slot belongs to receiving component.
+        let unmountedSlotCalls = 0;
+        let mountedSlotCleanups = 0;
+        let mountedSlotClicks = 0;
+        const slotHost = document.createElement("div");
+        const dropChildren = createChildren(() => {
+          unmountedSlotCalls += 1;
+        });
+        function IgnoreChildren() {
+          return document.createElement("div");
+        }
+        const ignoreHandle = mount(IgnoreChildren, slotHost, { children: dropChildren });
+        assert(unmountedSlotCalls === 0, "unused children callback executed eagerly");
+        ignoreHandle.dispose();
+
+        function SlotBox(props) {
+          const box = document.createElement("section");
+          insert(box, () => props.children);
+          return box;
+        }
+        const liveSlot = createChildren((parent) => {
+          const btn = document.createElement("button");
+          listen(btn, "click", () => {
+            mountedSlotClicks += 1;
+          });
+          onCleanup(() => {
+            mountedSlotCleanups += 1;
+          });
+          parent.appendChild(btn);
+        });
+        const slotHandle = mount(SlotBox, slotHost, { children: liveSlot });
+        const slotButton = slotHost.querySelector("button");
+        slotButton.click();
+        assert(mountedSlotClicks === 1, "slot listener did not fire");
+        slotHandle.dispose();
+        slotButton.click();
+        assert(mountedSlotClicks === 1, "disposing parent did not abort slot listener");
+        assert(mountedSlotCleanups === 1, "disposing parent did not run slot cleanup once");
+
+        // Plain functions in child position must not be called as child renderers.
+        let strayFnCalled = false;
+        const plainFnHost = document.createElement("div");
+        const plainFnHandle = mount(() => {
+          const el = document.createElement("div");
+          insert(el, () => () => {
+            strayFnCalled = true;
+          });
+          return el;
+        }, plainFnHost);
+        assert(!strayFnCalled, "plain function was erroneously executed as ChildContent");
+        plainFnHandle.dispose();
+
+        // Conditional component toggling disposes old listener/cleanup and mounts a fresh instance.
+        const show = signal(true);
+        let condClicks = 0;
+        let condCleanups = 0;
+        const condHost = document.createElement("div");
+        const condHandle = mount(() => {
+          const wrapper = document.createElement("div");
+          insert(wrapper, () =>
+            show.get()
+              ? renderComponent(() => {
+                  const btn = document.createElement("button");
+                  listen(btn, "click", () => {
+                    condClicks += 1;
+                  });
+                  onCleanup(() => {
+                    condCleanups += 1;
+                  });
+                  return btn;
+                })
+              : null,
+          );
+          return wrapper;
+        }, condHost);
+        const firstCondBtn = condHost.querySelector("button");
+        firstCondBtn.click();
+        show.set(false);
+        firstCondBtn.click();
+        assert(condClicks === 1 && condCleanups === 1, "toggling off did not dispose conditional component");
+        show.set(true);
+        const secondCondBtn = condHost.querySelector("button");
+        assert(secondCondBtn !== firstCondBtn, "toggling back on did not mount a fresh component");
+        secondCondBtn.click();
+        assert(condClicks === 2, "fresh conditional component did not respond");
+        condHandle.dispose();
+        assert(condCleanups === 2, "disposing parent did not dispose active conditional component");
+
+        // setProp updates class, disabled, value, and checked directly.
+        const input = document.createElement("input");
+        setProp(input, "type", "checkbox");
+        setProp(input, "checked", true);
+        setProp(input, "disabled", true);
+        setProp(input, "class", "toggle");
+        assert(input.checked === true && input.disabled === true, "boolean props were not set");
+        assert(input.getAttribute("class") === "toggle", "class attribute was not set");
+        setProp(input, "disabled", false);
+        setProp(input, "class", null);
+        assert(input.disabled === false && !input.hasAttribute("disabled"), "disabled was not cleared");
+        assert(!input.hasAttribute("class"), "null attribute was not removed");
+
+        // Component render failure cleans up partial work and leaves target untouched.
+        const errHost = document.createElement("div");
+        const prior = document.createElement("p");
+        prior.textContent = "keep";
+        errHost.appendChild(prior);
+        const errBtn = document.createElement("button");
+        let partialCleanup = 0;
+        let partialClicks = 0;
+        let threwRenderError = false;
+        try {
+          mount(() => {
+            listen(errBtn, "click", () => {
+              partialClicks += 1;
+            });
+            onCleanup(() => {
+              partialCleanup += 1;
+            });
+            throw new Error("boom");
+          }, errHost);
+        } catch (error) {
+          threwRenderError = String(error).includes("boom");
+        }
+        errBtn.click();
+        assert(threwRenderError, "component render error did not propagate");
+        assert(partialCleanup === 1 && partialClicks === 0, "partial component ownership was not cleaned up");
+        assert(errHost.textContent === "keep", "failed mount replaced existing target DOM");
+
+        // Non-Node component return value fails cleanly with cleanup.
+        let nonNodeCleanup = 0;
+        let threwNonNode = false;
+        try {
+          mount(() => {
+            onCleanup(() => {
+              nonNodeCleanup += 1;
+            });
+            return "not-a-node";
+          }, errHost);
+        } catch (error) {
+          threwNonNode = error instanceof TypeError;
+        }
+        assert(threwNonNode && nonNodeCleanup === 1, "non-Node return did not fail and clean up");
+
+        // Array children matching MyridChildren mount in order and dispose owned slots.
+        const arrayHost = document.createElement("div");
+        const arrayMode = signal(true);
+        let arraySlotCleanups = 0;
+        let arraySlotClicks = 0;
+        const arrayBtn = document.createElement("button");
+        const arrayChild = createChildren((parent) => {
+          listen(arrayBtn, "click", () => {
+            arraySlotClicks += 1;
+          });
+          onCleanup(() => {
+            arraySlotCleanups += 1;
+          });
+          arrayBtn.textContent = "!";
+          parent.appendChild(arrayBtn);
+        });
+        const arrayHandle = mount(() => {
+          const box = document.createElement("div");
+          insert(box, () => {
+            if (!arrayMode.get()) return "flat";
+            const badge = document.createElement("em");
+            badge.textContent = "B";
+            return ["A", null, false, [badge, arrayChild], 3];
+          });
+          return box;
+        }, arrayHost);
+        assert(arrayHost.textContent === "AB!3", "array children did not mount in order");
+        arrayBtn.click();
+        assert(arraySlotClicks === 1, "array child listener did not fire");
+        arrayMode.set(false);
+        arrayBtn.click();
+        assert(arrayHost.textContent === "flat", "switching away from array children failed");
+        assert(arraySlotClicks === 1 && arraySlotCleanups === 1, "array child owner was not disposed");
+        arrayHandle.dispose();
+
+        result.textContent = "PASS: ownership, cleanup, CSS Modules, global CSS, composition, mount/unmount, and reactive DOM";
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;
         console.error(error);

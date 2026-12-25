@@ -4,6 +4,31 @@ export type Cleanup = () => void;
 /** A callable that disconnects an effect and its owned effects. */
 export type EffectDisposer = () => void;
 
+/** A callback that mounts child DOM nodes into a provided parent node. */
+export type ChildMount = (parent: ParentNode) => void;
+
+/** Opaque lazy child content created by the Myrid compiler or `createChildren`. */
+export interface ChildContent {
+  readonly [key: symbol]: ChildMount;
+}
+
+/**
+ * TypeScript JSX type for a component's `children` property.
+ * At runtime, Myrid passes an opaque lazy `ChildContent` callback for JSX children.
+ */
+export type MyridChildren =
+  | ChildContent
+  | Node
+  | string
+  | number
+  | boolean
+  | null
+  | undefined
+  | readonly MyridChildren[];
+
+/** A function component returning a single DOM node. */
+export type Component<P = Record<string, unknown>> = (props: P) => Node;
+
 /** A mounted Myrid application whose owner-managed resources can be released. */
 export interface MountedApplication {
   /** Dispose the application and remove its generated DOM. Repeated calls are safe. */
@@ -46,5 +71,35 @@ export declare function createOwner(callback: (owner: OwnerScope) => void): Owne
 /** Run a callback immediately and whenever one of its signal reads changes. */
 export declare function effect(callback: () => void): EffectDisposer;
 
-/** Register cleanup work for the currently running effect. */
+/** Register cleanup work for the currently running effect or owner callback. */
 export declare function onCleanup(cleanup: Cleanup): void;
+
+/** Wrap a lazy child-rendering callback as opaque Myrid child content. */
+export declare function createChildren(mountCallback: ChildMount): ChildContent;
+
+/** Mount a component into a DOM target with an independent root owner scope. */
+export declare function mount<P extends Record<string, any> = Record<string, never>>(
+  component: Component<P>,
+  target?: Element | null,
+  props?: P,
+): MountedApplication;
+
+/** Render a component inside a new child owner scope and return its root DOM node. */
+export declare function renderComponent<P extends Record<string, any> = Record<string, never>>(
+  component: Component<P>,
+  props?: P,
+): Node;
+
+/** Register an event listener owned by the currently active owner scope or effect. */
+export declare function listen(
+  target: EventTarget,
+  type: string,
+  listener: EventListenerOrEventListenerObject | null | undefined,
+  options?: AddEventListenerOptions,
+): void;
+
+/** Directly update a DOM property or attribute on an element. */
+export declare function setProp(element: Element, name: string, value: unknown): void;
+
+/** Insert a reactive expression, DOM node, or lazy child content into a parent node. */
+export declare function insert(parent: ParentNode, getter: () => unknown): void;

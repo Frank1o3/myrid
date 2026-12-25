@@ -1,0 +1,16 @@
+@import "./tokens.css";
+
+body {
+  margin: 0;
+  font-family: system-ui, sans-serif;
+}
+
+.page {
+  color: var(--myrid-ink);
+}
+
+@media (min-width: 40rem) {
+  .page {
+    padding: 1rem;
+  }
+}

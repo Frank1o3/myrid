@@ -1,8 +1,10 @@
 //! Project discovery, TSX lowering, and static output generation for Myrid.
 
 mod config;
+mod css;
 mod error;
 mod graph;
+mod hash;
 mod module;
 mod output;
 mod tsx;

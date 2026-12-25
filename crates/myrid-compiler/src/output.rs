@@ -4,16 +4,19 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
-use serde::Serialize;
-use sha2::{Digest, Sha256};
-
 use crate::{
     MyridError,
     config::discover_project,
-    graph::{DependencyEdge, ProjectGraph, RUNTIME_MODULE_ID, SourceModule, build_graph},
+    css,
+    graph::{
+        DependencyEdge, DependencyKind, ProjectGraph, RUNTIME_MODULE_ID, SourceModule, build_graph,
+    },
+    hash::{hex_encode, sha256},
     module::{compile_typescript_module, rewrite_import_specifiers},
     tsx::compile_tsx_with_imports,
 };
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 const RUNTIME_SOURCE: &str = include_str!("../../../packages/myrid-runtime/src/index.js");
 const RUNTIME_PLACEHOLDER: &str = "myrid-internal:runtime";
@@ -42,6 +45,7 @@ struct Manifest {
     schema_version: u32,
     entrypoints: BTreeMap<String, ManifestEntry>,
     modules: Vec<ManifestModule>,
+    stylesheets: Vec<ManifestStylesheet>,
     runtime: Option<ManifestAsset>,
     analysis: ManifestAnalysis,
 }
@@ -50,6 +54,7 @@ struct Manifest {
 struct ManifestEntry {
     module: String,
     file: String,
+    stylesheets: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -65,6 +70,25 @@ struct ManifestModule {
 
 #[derive(Serialize)]
 struct ManifestAsset {
+    file: String,
+    sha256: String,
+}
+
+#[derive(Serialize)]
+struct ManifestStylesheet {
+    id: String,
+    file: String,
+    sha256: String,
+    is_module: bool,
+    imports: Vec<String>,
+    assets: Vec<ManifestCssAsset>,
+    module: Option<String>,
+    entrypoints: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ManifestCssAsset {
+    source: String,
     file: String,
     sha256: String,
 }
@@ -90,18 +114,28 @@ struct ManifestDuplicate {
 pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, MyridError> {
     let project = discover_project(project_dir.as_ref())?;
     let graph = build_graph(&project)?;
+    let css_build = css::compile_project(&graph.root, &graph.stylesheets, project.mode)?;
     let mut templates = BTreeMap::new();
     for (id, module) in &graph.modules {
-        let resolved = placeholder_imports(&module.dependencies);
-        let javascript = if graph.entrypoints.get("app") == Some(id)
-            && module
-                .path
-                .extension()
-                .is_some_and(|extension| extension == "tsx")
-        {
-            compile_tsx_with_imports(&module.path, &module.source, &resolved)?.javascript
+        let javascript = if module.is_css_module {
+            css_build
+                .stylesheets
+                .get(id)
+                .and_then(|stylesheet| stylesheet.mapping_module.clone())
+                .expect("CSS Module source produces a mapping module")
         } else {
-            compile_typescript_module(&module.path, &module.source, &resolved)?
+            let resolved = placeholder_imports(&module.dependencies);
+            let is_app_tsx = graph.entrypoints.get("app") == Some(id)
+                && module
+                    .path
+                    .extension()
+                    .is_some_and(|extension| extension == "tsx");
+            if is_app_tsx || module.has_jsx {
+                compile_tsx_with_imports(&module.path, &module.source, &resolved, is_app_tsx)?
+                    .javascript
+            } else {
+                compile_typescript_module(&module.path, &module.source, &resolved)?
+            }
         };
         templates.insert(id.clone(), javascript);
     }
@@ -172,8 +206,20 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         }
         fs::write(&path, javascript).map_err(|error| MyridError::io(&path, error))?;
     }
+    for (relative, bytes) in &css_build.files {
+        let path = project.output_path.join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|error| MyridError::io(parent, error))?;
+        }
+        fs::write(&path, bytes).map_err(|error| MyridError::io(&path, error))?;
+    }
 
     let module_entrypoints = module_entrypoints(&graph);
+    let entrypoint_stylesheets = graph
+        .entrypoints
+        .iter()
+        .map(|(name, id)| (name.clone(), collect_entrypoint_stylesheets(&graph, id)))
+        .collect::<BTreeMap<_, _>>();
     let mut manifest_entrypoints = BTreeMap::new();
     for (name, id) in &graph.entrypoints {
         manifest_entrypoints.insert(
@@ -181,6 +227,10 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
             ManifestEntry {
                 module: id.clone(),
                 file: asset_url(asset_paths.get(id).expect("entry point has an asset path")),
+                stylesheets: entrypoint_stylesheets[name]
+                    .iter()
+                    .map(|style_id| asset_url(&css_build.stylesheets[style_id].file))
+                    .collect(),
             },
         );
     }
@@ -196,6 +246,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         let dependencies = module
             .dependencies
             .iter()
+            .filter(|edge| edge.kind != DependencyKind::GlobalStylesheet)
             .map(|edge| edge.target.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -203,7 +254,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         let reexports = module
             .dependencies
             .iter()
-            .filter(|edge| edge.is_reexport)
+            .filter(|edge| edge.kind == DependencyKind::Module && edge.is_reexport)
             .map(|edge| edge.target.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -219,6 +270,45 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         });
         duplicate_dependencies.extend(find_duplicate_dependencies(id, module));
     }
+    let mut stylesheet_entrypoints = BTreeMap::<String, Vec<String>>::new();
+    for (entry_name, roots) in &entrypoint_stylesheets {
+        let mut pending = roots.clone();
+        let mut visited = BTreeSet::new();
+        while let Some(id) = pending.pop() {
+            if !visited.insert(id.clone()) {
+                continue;
+            }
+            stylesheet_entrypoints
+                .entry(id.clone())
+                .or_default()
+                .push(entry_name.clone());
+            if let Some(stylesheet) = css_build.stylesheets.get(&id) {
+                pending.extend(stylesheet.imports.iter().cloned());
+            }
+        }
+    }
+    let manifest_stylesheets = css_build
+        .stylesheets
+        .iter()
+        .map(|(id, stylesheet)| ManifestStylesheet {
+            id: id.clone(),
+            file: asset_url(&stylesheet.file),
+            sha256: stylesheet.sha256.clone(),
+            is_module: stylesheet.is_module,
+            imports: stylesheet.imports.clone(),
+            assets: stylesheet
+                .assets
+                .iter()
+                .map(|asset| ManifestCssAsset {
+                    source: asset.source.clone(),
+                    file: asset_url(&asset.file),
+                    sha256: asset.sha256.clone(),
+                })
+                .collect(),
+            module: stylesheet.is_module.then(|| id.clone()),
+            entrypoints: stylesheet_entrypoints.remove(id).unwrap_or_default(),
+        })
+        .collect();
     let runtime = if has_runtime {
         let javascript = generated
             .get(RUNTIME_MODULE_ID)
@@ -235,9 +325,10 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         None
     };
     let manifest = Manifest {
-        schema_version: 1,
+        schema_version: 2,
         entrypoints: manifest_entrypoints,
         modules: manifest_modules,
+        stylesheets: manifest_stylesheets,
         runtime,
         analysis: ManifestAnalysis {
             unused_modules: graph.unused_modules.clone(),
@@ -253,8 +344,17 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         .map_err(|error| MyridError::io(&manifest_path, error))?;
 
     let html_path = project.output_path.join("index.html");
-    fs::write(&html_path, index_html(&asset_url(&primary_asset)))
-        .map_err(|error| MyridError::io(&html_path, error))?;
+    let primary_stylesheets = entrypoint_stylesheets
+        .get("app")
+        .into_iter()
+        .flatten()
+        .map(|id| asset_url(&css_build.stylesheets[id].file))
+        .collect::<Vec<_>>();
+    fs::write(
+        &html_path,
+        index_html(&asset_url(&primary_asset), &primary_stylesheets),
+    )
+    .map_err(|error| MyridError::io(&html_path, error))?;
 
     let entrypoints = entry_assets
         .into_iter()
@@ -280,6 +380,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
 fn placeholder_imports(dependencies: &[DependencyEdge]) -> BTreeMap<String, String> {
     dependencies
         .iter()
+        .filter(|dependency| dependency.kind != DependencyKind::GlobalStylesheet)
         .map(|dependency| {
             (
                 dependency.specifier.clone(),
@@ -303,10 +404,42 @@ fn module_dependencies<'a>(graph: &'a ProjectGraph, id: &str) -> Vec<&'a String>
         .get(id)
         .into_iter()
         .flat_map(|module| &module.dependencies)
+        .filter(|dependency| dependency.kind != DependencyKind::GlobalStylesheet)
         .map(|dependency| &dependency.target)
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+fn collect_entrypoint_stylesheets(graph: &ProjectGraph, entry_id: &str) -> Vec<String> {
+    let mut stylesheets = Vec::new();
+    let mut seen_stylesheets = BTreeSet::new();
+    let mut visited_modules = BTreeSet::new();
+    let mut pending = vec![(DependencyKind::Module, entry_id.to_owned())];
+    while let Some((kind, id)) = pending.pop() {
+        match kind {
+            DependencyKind::Module => {
+                if !visited_modules.insert(id.clone()) {
+                    continue;
+                }
+                if let Some(module) = graph.modules.get(&id) {
+                    pending.extend(
+                        module
+                            .dependencies
+                            .iter()
+                            .rev()
+                            .map(|edge| (edge.kind, edge.target.clone())),
+                    );
+                }
+            }
+            DependencyKind::GlobalStylesheet | DependencyKind::CssModule => {
+                if seen_stylesheets.insert(id.clone()) {
+                    stylesheets.push(id);
+                }
+            }
+        }
+    }
+    stylesheets
 }
 
 fn module_asset_path(id: &str, hash: &str, graph: &ProjectGraph) -> PathBuf {
@@ -406,7 +539,7 @@ fn content_hashes(
         digest.update(id.as_bytes());
         digest.update([0]);
         digest.update(templates.get(&id).map(String::as_bytes).unwrap_or_default());
-        hashes.insert(id, format!("{:x}", digest.finalize()));
+        hashes.insert(id, hex_encode(&digest.finalize()));
     }
     hashes
 }
@@ -443,7 +576,7 @@ fn component_hash(
         digest.update(names[*dependency].as_bytes());
         digest.update(dependency_hash.as_bytes());
     }
-    let hash = format!("{:x}", digest.finalize());
+    let hash = hex_encode(&digest.finalize());
     computed[index] = Some(hash.clone());
     hash
 }
@@ -644,11 +777,11 @@ fn encode_url_component(value: &str) -> String {
     encoded
 }
 
-fn sha256(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
-
-fn index_html(entry_asset: &str) -> String {
+fn index_html(entry_asset: &str, stylesheets: &[String]) -> String {
+    let stylesheet_links = stylesheets
+        .iter()
+        .map(|asset| format!(" <link rel=\"stylesheet\" href=\"./{asset}\">\n"))
+        .collect::<String>();
     format!(
         "<!doctype html>\n\
          <html lang=\"en\">\n\
@@ -656,6 +789,7 @@ fn index_html(entry_asset: &str) -> String {
          \u{20}<meta charset=\"utf-8\">\n\
          \u{20}<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
          \u{20}<title>Myrid</title>\n\
+         {stylesheet_links}\
          </head>\n\
          <body>\n\
          \u{20}<div id=\"app\"></div>\n\
@@ -663,254 +797,4 @@ fn index_html(entry_asset: &str) -> String {
          </body>\n\
          </html>\n"
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-
-    use serde_json::Value;
-
-    use super::build_project;
-
-    static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDirectory(PathBuf);
-
-    impl TestDirectory {
-        fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "myrid-output-test-{}-{}",
-                std::process::id(),
-                NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(path.join("src")).expect("create temporary project");
-            fs::write(path.join("myrid.toml"), "entry = \"src/main.tsx\"\n")
-                .expect("write project config");
-            fs::write(
-                path.join("src/main.tsx"),
-                "function App() { return <main>Hello</main>; }",
-            )
-            .expect("write entry point");
-            Self(path)
-        }
-
-        fn write(&self, relative: &str, source: &str) {
-            let path = self.0.join(relative);
-            fs::create_dir_all(path.parent().expect("test source has a parent"))
-                .expect("create source directory");
-            fs::write(path, source).expect("write source module");
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn writes_hashed_modules_html_and_versioned_manifest() {
-        let project = TestDirectory::new();
-        let report = build_project(&project.0).expect("build sample project");
-
-        assert_eq!(report.html, project.0.join("dist/index.html"));
-        assert!(
-            report
-                .javascript
-                .file_name()
-                .is_some_and(|name| name.to_string_lossy().starts_with("app."))
-        );
-        assert!(
-            report
-                .javascript
-                .extension()
-                .is_some_and(|extension| extension == "js")
-        );
-        let html = fs::read_to_string(&report.html).expect("read generated HTML");
-        let javascript = fs::read_to_string(&report.javascript).expect("read generated JS");
-        let manifest_text = fs::read_to_string(&report.manifest).expect("read generated manifest");
-        let manifest: Value = serde_json::from_str(&manifest_text).expect("parse manifest JSON");
-        assert_eq!(manifest["schema_version"], 1);
-        assert!(
-            html.contains(
-                &report
-                    .javascript
-                    .file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .to_string()
-            )
-        );
-        assert!(javascript.contains("__myridDocument.createElement(\"main\")"));
-        assert!(report.runtime.is_some());
-        assert!(manifest["runtime"]["file"].as_str().is_some());
-        assert!(report.manifest.is_file());
-        for forbidden in ["React", "require(", "process.", "Buffer", "node:"] {
-            assert!(
-                !javascript.contains(forbidden),
-                "unexpected `{forbidden}` in generated code"
-            );
-        }
-    }
-
-    #[test]
-    fn emits_local_typescript_and_tsx_dependencies_as_separate_modules() {
-        let project = TestDirectory::new();
-        project.write(
-            "src/main.tsx",
-            "import { message } from './copy'; function App() { return <main>{message}</main>; }",
-        );
-        project.write(
-            "src/copy.tsx",
-            "export const message: string = 'from a TSX module';",
-        );
-
-        let report = build_project(&project.0).expect("build project modules");
-        let javascript = fs::read_to_string(&report.javascript).expect("read entry output");
-        let manifest: Value =
-            serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
-                .expect("parse manifest");
-        let dependency = manifest["modules"]
-            .as_array()
-            .expect("manifest modules are an array")
-            .iter()
-            .find(|module| module["id"] == "src/copy.tsx")
-            .expect("TSX dependency is emitted");
-        let dependency_path = project.0.join("dist").join(
-            dependency["file"]
-                .as_str()
-                .expect("dependency output path is a string"),
-        );
-        let dependency_js = fs::read_to_string(dependency_path).expect("read TSX dependency");
-        assert!(javascript.contains("from \"./modules/src/copy.tsx."));
-        assert!(dependency_js.contains("export const message = \"from a TSX module\";"));
-        assert!(!dependency_js.contains(": string"));
-    }
-
-    #[test]
-    fn identifies_shared_modules_and_emits_multiple_entrypoints() {
-        let project = TestDirectory::new();
-        project.write(
-            "myrid.toml",
-            "entry = \"src/main.tsx\"\n[entries]\nadmin = \"src/admin.ts\"\n",
-        );
-        project.write(
-            "src/main.tsx",
-            "import { value } from './shared'; function App() { return <main>{value}</main>; }",
-        );
-        project.write(
-            "src/admin.ts",
-            "import { value } from './shared'; export const admin = value;",
-        );
-        project.write("src/shared.ts", "export const value: string = 'shared';");
-
-        let report = build_project(&project.0).expect("build multiple entries");
-        assert_eq!(report.entrypoints.len(), 2);
-        assert!(report.entrypoints["admin"].is_file());
-        let manifest: Value =
-            serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
-                .expect("parse manifest");
-        let shared = manifest["modules"]
-            .as_array()
-            .expect("modules array")
-            .iter()
-            .find(|module| module["id"] == "src/shared.ts")
-            .expect("shared module exists");
-        assert_eq!(shared["shared"], true);
-        assert_eq!(shared["entrypoints"], serde_json::json!(["admin", "app"]));
-        assert!(
-            manifest["entrypoints"]["admin"]["file"]
-                .as_str()
-                .is_some_and(|file| file.starts_with("assets/entries/admin."))
-        );
-    }
-
-    #[test]
-    fn preserves_valid_cycles_and_reports_duplicate_references() {
-        let project = TestDirectory::new();
-        project.write(
-            "src/main.tsx",
-            "import { first } from './first'; import './first.ts'; function App() { return <main>{first}</main>; }",
-        );
-        project.write(
-            "src/first.ts",
-            "import { second } from './second'; export const first = second;",
-        );
-        project.write(
-            "src/second.ts",
-            "import { first } from './first'; export const second = first;",
-        );
-
-        let report = build_project(&project.0).expect("cycles remain valid modules");
-        let manifest: Value =
-            serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
-                .expect("parse manifest");
-        assert_eq!(
-            manifest["analysis"]["duplicate_dependencies"][0]["references"],
-            2
-        );
-        assert_eq!(
-            manifest["analysis"]["circular_dependencies"][0],
-            serde_json::json!(["src/first.ts", "src/second.ts"])
-        );
-        for module in manifest["modules"].as_array().expect("modules array") {
-            let output = project
-                .0
-                .join("dist")
-                .join(module["file"].as_str().unwrap());
-            let code = fs::read_to_string(output).expect("read emitted module");
-            assert!(code.starts_with("import ") || code.starts_with("export "));
-        }
-    }
-
-    #[test]
-    fn generated_graph_and_asset_names_are_deterministic() {
-        let project = TestDirectory::new();
-        project.write(
-            "src/main.tsx",
-            "import { value } from './value'; function App() { return <main>{value}</main>; }",
-        );
-        project.write("src/value.ts", "export const value = 'stable';");
-
-        let first = build_project(&project.0).expect("first build");
-        let first_manifest = fs::read_to_string(&first.manifest).expect("first manifest");
-        let first_javascript = fs::read_to_string(&first.javascript).expect("first app module");
-        let second = build_project(&project.0).expect("second build");
-        assert_eq!(first.javascript, second.javascript);
-        assert_eq!(
-            first_manifest,
-            fs::read_to_string(second.manifest).expect("second manifest")
-        );
-        assert_eq!(
-            first_javascript,
-            fs::read_to_string(second.javascript).expect("second app module")
-        );
-    }
-
-    #[test]
-    fn browser_modules_have_no_node_runtime_references() {
-        let project = TestDirectory::new();
-        project.write(
-            "src/main.tsx",
-            "import { signal } from '@myrid/runtime'; import { value } from './value'; function App() { const count = signal(value); return <main>{count.get()}</main>; }",
-        );
-        project.write("src/value.ts", "export const value = 1;");
-        let report = build_project(&project.0).expect("build browser modules");
-        for path in report.entrypoints.values() {
-            let javascript = fs::read_to_string(path).expect("read entry module");
-            for forbidden in ["require(", "process.", "Buffer", "node:"] {
-                assert!(!javascript.contains(forbidden));
-            }
-        }
-        let runtime = fs::read_to_string(report.runtime.expect("runtime emitted"))
-            .expect("read runtime module");
-        for forbidden in ["require(", "process.", "Buffer", "node:"] {
-            assert!(!runtime.contains(forbidden));
-        }
-    }
 }

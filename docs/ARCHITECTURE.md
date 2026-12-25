@@ -73,33 +73,56 @@ The initial rendering strategy is fine-grained reactivity and targeted DOM opera
 
 ### Implemented runtime slice
 
-`packages/myrid-runtime` is an independent ESM package with `signal`, `effect`, `onCleanup`, and
-`createOwner` exports. A signal exposes `get`, `set`, and `update`. Effects run synchronously, track
-reads made during their current run, refresh dependencies on rerun, and return a disposer. Owner
-scopes own effects, nested scopes, cleanup callbacks, and event listeners. Effects and scopes
-created inside an effect are owned by that effect; work created in an owner callback or `run` is
-owned by the scope.
+`packages/myrid-runtime` is an independent ESM package exporting `signal`, `effect`, `onCleanup`,
+`createOwner`, `createChildren`, `mount`, `renderComponent`, `listen`, `setProp`, and `insert`. A
+signal exposes `get`, `set`, and `update`. Effects run synchronously, track reads made during their
+current run, refresh dependencies on rerun, and return a disposer. Owner scopes own effects, nested
+scopes, cleanup callbacks, and event listeners. Effects and scopes created inside an effect are
+owned by that effect; work created in an owner callback, `run`, or component invocation is owned
+by that scope.
 
 Disposal aborts owned event listeners first, recursively disposes children in reverse creation
 order, then runs cleanup callbacks in reverse registration order. Cleanup failures are collected
-while remaining callbacks still run. Disposing an owner or effect is idempotent, and disposed
-effects no longer run.
+while remaining callbacks still run. Disposing an owner, effect, or mounted handle is idempotent,
+and disposed effects no longer run.
+
+`mount(Component, target, props)` creates an independent root owner scope, runs `Component(props)`,
+validates that it returns a DOM `Node`, replaces `target`'s children, and registers root removal on
+cleanup. Mounting again on the same target disposes the prior Myrid mount first. Disposing one
+mounted handle does not affect unrelated mounts.
+
+`renderComponent(Component, props)` runs a nested component inside a fresh child `createOwner`
+scope attached to the active owner (with `activeObserver = null` so reads during component setup do
+not subscribe a parent effect). If setup throws or returns a non-`Node`, `createOwner` disposes all
+partial work created before the error and propagates the error.
+
+Default JSX children passed to a component are wrapped in an opaque `ChildContent` object via
+`createChildren((parent) => ...)`, branded with a module-private `Symbol` so plain callback
+functions in child position are never invoked as renderers. Child content is lazy: it executes only
+when inserted via `insert`, inside a child owner scope attached to the receiving slot's effect,
+building into a `DocumentFragment` before moving nodes into the DOM so failures cannot leave partial
+DOM behind.
+
+`insert(parent, getter)` maintains one persistent empty `Text` marker node: primitive values mutate
+`marker.data` directly in place, `null`/`undefined`/booleans clear text, and `ChildContent`, DOM
+`Node`, or nested array values (matching `MyridChildren`) mount before `marker` and are
+disposed/removed before reruns and on unmount.
+`setProp(element, name, value)` updates dynamic attributes and live properties (`value`, `checked`,
+`disabled`, `hidden`, `required`, `multiple`, `selected`, `readOnly`) directly via `effect`.
+`listen(target, type, listener, options)` attaches an owner-scoped (or effect-scoped via a local
+`AbortController`) event listener once per mount and ignores nullish optional handlers.
+
+Signals passed as component props are not automatically unwrapped: passing the signal object lets
+the receiver subscribe explicitly through `props.foo.get()`. Named slots, fragments, multi-root
+components, and keyed list reconciliation remain future work.
 
 The compiler resolves `@myrid/runtime` to a separate first-party runtime module. Project-local
 static imports and re-exports are resolved within the configured project root and emitted as native
 ES module references. Every reachable source module is emitted once, so shared dependencies are not
-copied into each entry. The compiler does not flatten modules into a custom bundle. The primary TSX
-entry exports `mountApp(target)` and default-exports the handle for its automatic `#app` mount. The
-mount creates a root owner, and generated event listeners register with that scope. Disposing the
-mounted handle releases listeners and effects and removes the generated root. A second mount on the
-same target disposes the previous Myrid mount first.
-
-Every JSX expression child gets one text node and one effect. The node is inserted once and
-subsequent effect runs set its `data`; the component body and parent DOM elements are not rebuilt.
-
-This is application-level ownership, not general component composition. It does not add independent
-component instances, props, or declarative child semantics. The mount replaces existing children
-of its target; disposing it removes its generated root and does not restore replaced content.
+copied into each entry. All JSX-bearing `.tsx` modules are lowered to direct DOM/component calls and
+automatically gain a compiler-generated `@myrid/runtime` dependency edge. Only the primary `app`
+entry exports `mountApp(target)` and auto-mounts on `#app`; reusable component modules never
+auto-mount when imported.
 
 Never require Node.js APIs in browser runtime packages.
 
@@ -129,13 +152,14 @@ fingerprint input. The manifest's `sha256` fields hash the final emitted bytes. 
 ordinary JavaScript ES modules and rely on the browser's native module loader for caching and cycle
 semantics.
 
-The version 1 manifest is deliberately small:
+The version 2 manifest adds stylesheet delivery information to the source module graph:
 
 | Field | Contents |
 | --- | --- |
-| `schema_version` | Integer schema version, currently `1`. |
-| `entrypoints` | Name to `{ module, file }` mapping. The `app` entry is referenced from `index.html`. |
-| `modules` | Source ID, output file, final-byte SHA-256, dependencies, re-exports, entry names, and a `shared` flag. |
+| `schema_version` | Integer schema version, currently `2`. |
+| `entrypoints` | Name to `{ module, file, stylesheets }` mapping. The `app` entry and its ordered root CSS files are referenced from `index.html`. |
+| `modules` | TypeScript source and CSS mapping module IDs, output file, final-byte SHA-256, JS dependencies, re-exports, entry names, and a `shared` flag. |
+| `stylesheets` | Source ID, hashed CSS file and SHA-256, module flag/mapping ID, CSS `@import` IDs, copied `url()` assets, and reachable entry names. |
 | `runtime` | `{ file, sha256 }` for the independent first-party runtime, or `null`. |
 | `analysis` | `unused_modules`, `duplicate_dependencies`, and `circular_dependencies`. |
 
@@ -145,12 +169,14 @@ from a prior layout; a clean deployment should publish only current manifest ass
 fresh output directory.
 
 The resolver supports explicit `.ts` and `.tsx` paths, extensionless `.ts` then `.tsx`, and index
-resolution in the order `index.ts` then `index.tsx`. Explicit `.js` specifiers resolve to `.ts` then
-`.tsx` source files, and `.jsx` specifiers resolve to `.tsx`. Only relative project imports and
-`@myrid/runtime` are supported. Imports that leave the configured project root, including through a
-symlink, fail with a source-located diagnostic. Package resolution and dynamic imports are not
-implemented. Type-only imports are stripped by Oxc and do not become browser graph edges, but local
-type-only paths are still checked against the project root.
+resolution in the order `index.ts` then `index.tsx`. Trailing-slash specifiers (such as `./dir/`)
+resolve only to index files and never fall back to a sibling file. Explicit `.js` specifiers
+resolve to `.ts` then `.tsx` source files, and `.jsx` specifiers resolve to `.tsx`. Only relative
+project imports and `@myrid/runtime` are supported. Imports that leave the configured project root,
+including through a symlink, fail with a source-located diagnostic. Package resolution and dynamic
+imports are not implemented. Type-only imports are stripped by Oxc and do not become browser graph
+edges, but local type-only paths are still checked against the project root. Imports of type-only
+symbols without the `type` keyword remain graph edges until export-level analysis is added.
 
 Additional named entries can be declared alongside the primary `entry` in `myrid.toml`. The HTML
 shell loads only `app`; other entries are independent ESM entry files available through the
@@ -176,9 +202,30 @@ A missing asset must return a real 404, not the SPA HTML fallback.
 
 ## 6. Styling
 
-Support ordinary CSS as a foundation. Keep CSS parsing, transformation, extraction, scoping, and utility-class features as explicit stages. A Tailwind-like utility system and CSS debugging/inspection tools are goals to explore, not prerequisites for the first compiler milestone.
+`crates/myrid-compiler/src/css/` owns CSS parsing/transformation, CSS Module mapping generation,
+path-safe asset resolution, and CSS output assembly. The project graph recognizes side-effect
+`.css` imports and default imports from `.module.css`; global style imports are removed from emitted
+JavaScript, while CSS Module imports resolve to small native ES modules that export a frozen mapping.
+The browser runtime has no styling dependency.
 
-The development experience should eventually explain where a style came from, which selector or utility contributed it, and which compiled stylesheet contains it.
+Lightning CSS handles standard CSS selector syntax, at-rules, media queries, keyframes, custom
+properties, and nesting. Production mode minifies; `mode = "development"` writes readable output.
+CSS Module class prefixes use the complete hex-encoded normalized module ID and local class name,
+so equal local names from different module files remain distinct. Composition and named exports
+are unsupported. CSS `@import` is kept as a separately hashed stylesheet dependency; static import
+order follows depth-first JavaScript module evaluation, duplicate links are deduplicated, and HTML
+places root stylesheet links before the app module. Static local `url()` references are copied to
+hashed `assets/media/` files after project-root and symlink checks. Data and HTTP(S) URLs remain
+unchanged; other schemes and invalid paths fail with CSS source locations.
+
+The emitted layout includes `assets/styles/<sha256>.css` and `assets/media/<sha256>.<ext>`. Manifest
+schema version 2 records ordered entrypoint stylesheet files, CSS import edges, CSS Module mapping
+module IDs, media assets, and final-byte hashes. CSS source maps and lazy stylesheet loading remain
+future work. A Tailwind-like utility system and CSS debugging/inspection tools are goals to explore,
+not prerequisites for this compiler milestone.
+
+The development experience should eventually explain where a style came from, which selector or
+utility contributed it, and which compiled stylesheet contains it.
 
 ## 7. Browser communication
 
@@ -212,6 +259,8 @@ Suggested route partition for examples: `/assets/*` for static assets, `/api/*` 
 Planned tools include:
 
 - Rust CLI for initialization, development server, build, preview, and analysis.
+- Repository file-size auditor (`scripts/check-file-sizes.mjs`, configured by
+  `scripts/file-size-policy.json`) and engineering guides under `docs/engineering/`.
 - File watcher and incremental rebuilds.
 - Development diagnostics with source locations.
 - Release-like preview mode with source maps and inspectable generated output.

@@ -19,6 +19,7 @@ pub(crate) struct ProjectGraph {
     pub(crate) root: PathBuf,
     pub(crate) entrypoints: BTreeMap<String, String>,
     pub(crate) modules: BTreeMap<String, SourceModule>,
+    pub(crate) stylesheets: BTreeMap<String, crate::css::StylesheetSource>,
     pub(crate) unused_modules: Vec<String>,
 }
 
@@ -27,6 +28,8 @@ pub(crate) struct SourceModule {
     pub(crate) path: PathBuf,
     pub(crate) source: String,
     pub(crate) dependencies: Vec<DependencyEdge>,
+    pub(crate) has_jsx: bool,
+    pub(crate) is_css_module: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -35,6 +38,14 @@ pub(crate) struct DependencyEdge {
     pub(crate) target: String,
     pub(crate) is_reexport: bool,
     pub(crate) is_compiler_generated: bool,
+    pub(crate) kind: DependencyKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DependencyKind {
+    Module,
+    GlobalStylesheet,
+    CssModule,
 }
 
 #[derive(Clone, Debug)]
@@ -43,6 +54,7 @@ struct ImportReference {
     span: Span,
     is_reexport: bool,
     type_only: bool,
+    kind: DependencyKind,
 }
 
 /// Build the reachable module graph for a discovered project.
@@ -56,6 +68,7 @@ pub(crate) fn build_graph(project: &DiscoveredProject) -> Result<ProjectGraph, M
         root: project.root_path.clone(),
         entrypoints,
         modules: BTreeMap::new(),
+        stylesheets: BTreeMap::new(),
         unused_modules: Vec::new(),
     };
 
@@ -78,53 +91,104 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
     }
 
     let source = fs::read_to_string(path).map_err(|error| MyridError::io(path, error))?;
-    let references = parse_import_references(path, &source)?;
+    let (references, has_jsx) = parse_import_references(path, &source)?;
     graph.modules.insert(
         id.clone(),
         SourceModule {
             path: path.to_path_buf(),
             source,
             dependencies: Vec::new(),
+            has_jsx,
+            is_css_module: false,
         },
     );
 
     let mut dependencies = Vec::with_capacity(references.len() + 1);
     for reference in references {
-        let target = if reference.specifier == RUNTIME_MODULE_ID {
-            RUNTIME_MODULE_ID.to_owned()
-        } else {
-            let resolved = resolve_local_import(
-                &graph.root,
-                path,
-                &reference.specifier,
-                &reference.span,
-                graph.modules[&id].source.as_str(),
-                reference.type_only,
-            )?;
-            if reference.type_only {
-                continue;
-            }
-            visit_module(graph, &resolved)?
-        };
         if reference.type_only {
+            let source = graph.modules[&id].source.as_str();
+            if reference.specifier.ends_with(".css") {
+                resolve_stylesheet_import(
+                    &graph.root,
+                    path,
+                    &reference.specifier,
+                    &reference.span,
+                    source,
+                )?;
+            } else if reference.specifier != RUNTIME_MODULE_ID {
+                resolve_local_import(
+                    &graph.root,
+                    path,
+                    &reference.specifier,
+                    &reference.span,
+                    source,
+                    true,
+                )?;
+            }
             continue;
         }
+        let (target, kind) = match reference.kind {
+            DependencyKind::Module if reference.specifier == RUNTIME_MODULE_ID => {
+                (RUNTIME_MODULE_ID.to_owned(), DependencyKind::Module)
+            }
+            DependencyKind::Module => {
+                let resolved = resolve_local_import(
+                    &graph.root,
+                    path,
+                    &reference.specifier,
+                    &reference.span,
+                    graph.modules[&id].source.as_str(),
+                    reference.type_only,
+                )?;
+                (visit_module(graph, &resolved)?, DependencyKind::Module)
+            }
+            DependencyKind::GlobalStylesheet | DependencyKind::CssModule => {
+                let source = graph.modules[&id].source.clone();
+                let resolved = resolve_stylesheet_import(
+                    &graph.root,
+                    path,
+                    &reference.specifier,
+                    &reference.span,
+                    &source,
+                )?;
+                let target = visit_stylesheet(
+                    graph,
+                    &resolved,
+                    reference.kind == DependencyKind::CssModule,
+                )?;
+                if reference.kind == DependencyKind::CssModule {
+                    graph
+                        .modules
+                        .entry(target.clone())
+                        .or_insert_with(|| SourceModule {
+                            path: resolved,
+                            source: String::new(),
+                            dependencies: Vec::new(),
+                            has_jsx: false,
+                            is_css_module: true,
+                        });
+                }
+                (target, reference.kind)
+            }
+        };
         dependencies.push(DependencyEdge {
             specifier: reference.specifier,
             target,
             is_reexport: reference.is_reexport,
             is_compiler_generated: false,
+            kind,
         });
     }
 
-    if graph.entrypoints.get("app") == Some(&id)
-        && path.extension().is_some_and(|extension| extension == "tsx")
-    {
+    let is_app_tsx = graph.entrypoints.get("app") == Some(&id)
+        && path.extension().is_some_and(|extension| extension == "tsx");
+    if is_app_tsx || has_jsx {
         dependencies.push(DependencyEdge {
             specifier: RUNTIME_MODULE_ID.to_owned(),
             target: RUNTIME_MODULE_ID.to_owned(),
             is_reexport: false,
             is_compiler_generated: true,
+            kind: DependencyKind::Module,
         });
     }
 
@@ -136,7 +200,10 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
     Ok(id)
 }
 
-fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportReference>, MyridError> {
+fn parse_import_references(
+    path: &Path,
+    source: &str,
+) -> Result<(Vec<ImportReference>, bool), MyridError> {
     let allocator = Allocator::default();
     let source_type = source_type(path).ok_or_else(|| {
         MyridError::config(
@@ -189,20 +256,27 @@ fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportRefere
                     ));
                 }
                 if import.import_kind == ImportOrExportKind::Value {
+                    let specifier = import.source.value.display().to_string();
+                    let type_only = import.specifiers.as_ref().is_some_and(|specifiers| {
+                        !specifiers.is_empty() && specifiers.iter().all(|specifier| {
+                            matches!(
+                                specifier,
+                                oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier)
+                                    if specifier.import_kind == ImportOrExportKind::Type
+                            )
+                        })
+                    });
+                    let kind = if type_only {
+                        DependencyKind::Module
+                    } else {
+                        classify_import(path, source, import, &specifier)?
+                    };
                     references.push(ImportReference {
-                        specifier: import.source.value.display().to_string(),
+                        specifier,
                         span: import.source.span,
                         is_reexport: false,
-                        type_only: import.specifiers.as_ref().is_some_and(|specifiers| {
-                            !specifiers.is_empty()
-                                && specifiers.iter().all(|specifier| {
-                                    matches!(
-                                        specifier,
-                                        oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier)
-                                            if specifier.import_kind == ImportOrExportKind::Type
-                                    )
-                                })
-                        }),
+                        type_only,
+                        kind,
                     });
                 } else {
                     references.push(ImportReference {
@@ -210,6 +284,7 @@ fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportRefere
                         span: import.source.span,
                         is_reexport: false,
                         type_only: true,
+                        kind: DependencyKind::Module,
                     });
                 }
             }
@@ -233,6 +308,7 @@ fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportRefere
                             .specifiers
                             .iter()
                             .all(|specifier| specifier.export_kind == ImportOrExportKind::Type),
+                    kind: DependencyKind::Module,
                 });
             }
             Statement::ExportAllDeclaration(export)
@@ -251,6 +327,7 @@ fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportRefere
                     span: export.source.span,
                     is_reexport: true,
                     type_only: false,
+                    kind: DependencyKind::Module,
                 });
             }
             Statement::ExportFromDeclaration(export) => {
@@ -259,6 +336,7 @@ fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportRefere
                     span: export.source.span,
                     is_reexport: true,
                     type_only: true,
+                    kind: DependencyKind::Module,
                 });
             }
             Statement::ExportAllDeclaration(export) => {
@@ -267,6 +345,7 @@ fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportRefere
                     span: export.source.span,
                     is_reexport: true,
                     type_only: true,
+                    kind: DependencyKind::Module,
                 });
             }
             Statement::TSImportEqualsDeclaration(declaration) => {
@@ -296,18 +375,205 @@ fn parse_import_references(path: &Path, source: &str) -> Result<Vec<ImportRefere
             _ => {}
         }
     }
-    Ok(references)
+    Ok((references, restrictions.has_jsx))
+}
+
+fn classify_import(
+    path: &Path,
+    source: &str,
+    import: &oxc_ast::ast::ImportDeclaration<'_>,
+    specifier: &str,
+) -> Result<DependencyKind, MyridError> {
+    if !specifier.ends_with(".css") {
+        return Ok(DependencyKind::Module);
+    }
+
+    let module = specifier.ends_with(".module.css");
+    let has_runtime_specifier = import.specifiers.as_ref().is_some_and(|specifiers| {
+        specifiers.iter().any(|specifier| {
+            !matches!(
+                specifier,
+                oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier)
+                    if specifier.import_kind == ImportOrExportKind::Type
+            )
+        })
+    });
+
+    if module {
+        if !has_runtime_specifier {
+            return Err(source_error(
+                path,
+                source,
+                import.span.start as usize,
+                "CSS Modules must be imported with a default import, for example `import styles from './Card.module.css'`",
+            ));
+        }
+        let is_one_default = import.specifiers.as_ref().is_some_and(|specifiers| {
+            specifiers.len() == 1
+                && matches!(
+                    &specifiers[0],
+                    oxc_ast::ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(_)
+                )
+        });
+        if !is_one_default {
+            return Err(source_error(
+                path,
+                source,
+                import.span.start as usize,
+                "CSS Modules currently support a single default import",
+            ));
+        }
+        return Ok(DependencyKind::CssModule);
+    }
+
+    if has_runtime_specifier {
+        return Err(source_error(
+            path,
+            source,
+            import.span.start as usize,
+            "global CSS files must use a side-effect import without bindings",
+        ));
+    }
+    Ok(DependencyKind::GlobalStylesheet)
+}
+
+fn resolve_stylesheet_import(
+    root: &Path,
+    importer: &Path,
+    specifier: &str,
+    span: &Span,
+    source: &str,
+) -> Result<PathBuf, MyridError> {
+    if !specifier.starts_with("./") && !specifier.starts_with("../") {
+        return Err(source_error(
+            importer,
+            source,
+            span.start as usize,
+            format!("unsupported stylesheet specifier `{specifier}`; use a relative `.css` path"),
+        ));
+    }
+    if !specifier.ends_with(".css") || specifier.contains(['\\', '?', '#']) {
+        return Err(source_error(
+            importer,
+            source,
+            span.start as usize,
+            format!(
+                "stylesheet import `{specifier}` must be a relative `.css` path without a query or fragment"
+            ),
+        ));
+    }
+
+    let importer_relative = importer.strip_prefix(root).map_err(|_| {
+        source_error(
+            importer,
+            source,
+            span.start as usize,
+            "stylesheet importer is outside the project root",
+        )
+    })?;
+    let mut relative = importer_relative
+        .parent()
+        .unwrap_or_else(|| Path::new(""))
+        .to_path_buf();
+    for component in Path::new(specifier).components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(part) => relative.push(part),
+            Component::ParentDir => {
+                if !relative.pop() {
+                    return Err(source_error(
+                        importer,
+                        source,
+                        span.start as usize,
+                        format!("stylesheet import `{specifier}` escapes the project root"),
+                    ));
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => {
+                return Err(source_error(
+                    importer,
+                    source,
+                    span.start as usize,
+                    format!("stylesheet import `{specifier}` must stay inside the project root"),
+                ));
+            }
+        }
+    }
+
+    let requested = root.join(relative);
+    let canonical = requested.canonicalize().map_err(|error| {
+        source_error(
+            importer,
+            source,
+            span.start as usize,
+            format!("cannot resolve stylesheet `{specifier}`: {error}"),
+        )
+    })?;
+    if !canonical.starts_with(root) {
+        return Err(source_error(
+            importer,
+            source,
+            span.start as usize,
+            format!("stylesheet import `{specifier}` resolves outside the project root"),
+        ));
+    }
+    if !canonical.is_file() {
+        return Err(source_error(
+            importer,
+            source,
+            span.start as usize,
+            format!("stylesheet `{specifier}` is not a file"),
+        ));
+    }
+    Ok(canonical)
+}
+
+fn visit_stylesheet(
+    graph: &mut ProjectGraph,
+    path: &Path,
+    is_module: bool,
+) -> Result<String, MyridError> {
+    let id = module_id(&graph.root, path)?;
+    if path.extension().is_none_or(|extension| extension != "css") {
+        return Err(MyridError::config(
+            path,
+            None,
+            "stylesheet imports must resolve to .css files",
+        ));
+    }
+    let source = fs::read_to_string(path).map_err(|error| MyridError::io(path, error))?;
+    graph
+        .stylesheets
+        .entry(id.clone())
+        .or_insert_with(|| crate::css::StylesheetSource {
+            id: id.clone(),
+            path: path.to_path_buf(),
+            source,
+            is_module,
+        });
+    Ok(id)
 }
 
 #[derive(Default)]
 struct ModuleRestrictions {
     dynamic_import: Option<Span>,
+    has_jsx: bool,
 }
 
 impl<'a> Visit<'a> for ModuleRestrictions {
     fn visit_import_expression(&mut self, expression: &oxc_ast::ast::ImportExpression<'a>) {
         self.dynamic_import.get_or_insert(expression.span);
         walk::walk_import_expression(self, expression);
+    }
+
+    fn visit_jsx_element(&mut self, element: &oxc_ast::ast::JSXElement<'a>) {
+        self.has_jsx = true;
+        walk::walk_jsx_element(self, element);
+    }
+
+    fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
+        self.has_jsx = true;
+        walk::walk_jsx_fragment(self, fragment);
     }
 }
 
@@ -375,7 +641,8 @@ fn resolve_local_import(
         }
     }
 
-    let candidates = import_candidates(root, &relative_base, type_only)
+    let directory_only = specifier.ends_with('/');
+    let candidates = import_candidates(root, &relative_base, type_only, directory_only)
         .map_err(|message| source_error(importer, source, span.start as usize, message))?;
     for candidate in candidates {
         if !candidate.is_file() {
@@ -405,7 +672,22 @@ fn resolve_local_import(
     ))
 }
 
-fn import_candidates(root: &Path, base: &Path, type_only: bool) -> Result<Vec<PathBuf>, String> {
+fn import_candidates(
+    root: &Path,
+    base: &Path,
+    type_only: bool,
+    directory_only: bool,
+) -> Result<Vec<PathBuf>, String> {
+    if directory_only {
+        let mut candidates = vec![
+            root.join(base.join("index.ts")),
+            root.join(base.join("index.tsx")),
+        ];
+        if type_only {
+            candidates.push(root.join(base.join("index.d.ts")));
+        }
+        return Ok(candidates);
+    }
     if base.to_string_lossy().ends_with(".d.ts") && !type_only {
         return Err("declaration files may only be referenced by type-only imports".to_owned());
     }
@@ -701,5 +983,101 @@ mod tests {
 
         let graph = project.graph().expect("build graph");
         assert_eq!(graph.unused_modules, ["src/unused.ts"]);
+    }
+
+    #[test]
+    fn resolves_trailing_slash_specifiers_only_to_index_modules() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { here } from './'; import { item } from './dir/'; function App() { return <main>{here}{item}</main>; }",
+        )
+        .expect("write entry");
+        fs::write(project.0.join("src/index.ts"), "export const here = 'h';")
+            .expect("write src index");
+        fs::create_dir_all(project.0.join("src/dir")).expect("create dir");
+        fs::write(
+            project.0.join("src/dir/index.ts"),
+            "export const item = 'i';",
+        )
+        .expect("write dir index");
+
+        let graph = project.graph().expect("resolve trailing-slash indexes");
+        assert!(graph.modules.contains_key("src/index.ts"));
+        assert!(graph.modules.contains_key("src/dir/index.ts"));
+
+        fs::remove_file(project.0.join("src/dir/index.ts")).expect("remove dir index");
+        fs::write(
+            project.0.join("src/dir.ts"),
+            "export const item = 'sibling';",
+        )
+        .expect("write sibling file with matching stem");
+        let error = project
+            .graph()
+            .expect_err("trailing slash must not resolve a sibling file");
+        assert!(error.to_string().contains("cannot resolve module `./dir/`"));
+    }
+
+    #[test]
+    fn resolves_jsx_specifiers_and_rejects_unsupported_extensions() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { label } from './view.jsx'; function App() { return <main>{label}</main>; }",
+        )
+        .expect("write entry");
+        fs::write(
+            project.0.join("src/view.tsx"),
+            "export const label: string = 'ok';",
+        )
+        .expect("write TSX target");
+
+        let graph = project.graph().expect("map .jsx specifier to .tsx");
+        assert!(graph.modules.contains_key("src/view.tsx"));
+
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import './styles.png'; function App() { return <main />; }",
+        )
+        .expect("write unsupported import");
+        let error = project
+            .graph()
+            .expect_err("unsupported extension should fail");
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported module extension `.png`")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rejects_symlinks_that_escape_the_project_root() {
+        use std::os::unix::fs::symlink;
+
+        let project = TestDirectory::new();
+        let outside_dir = std::env::temp_dir().join(format!(
+            "myrid-graph-outside-{}-{}",
+            std::process::id(),
+            NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&outside_dir).expect("create outside directory");
+        let outside_file = outside_dir.join("escape.ts");
+        fs::write(&outside_file, "export const leaked = true;").expect("write outside file");
+        symlink(&outside_file, project.0.join("src/escape.ts")).expect("create escaping symlink");
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "import { leaked } from './escape'; function App() { return <main>{leaked}</main>; }",
+        )
+        .expect("write entry");
+
+        let result = project.graph();
+        let _ = fs::remove_dir_all(&outside_dir);
+        let error = result.expect_err("escaping symlink must fail");
+        assert!(
+            error
+                .to_string()
+                .contains("resolves outside the project root")
+        );
     }
 }

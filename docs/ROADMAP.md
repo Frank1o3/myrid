@@ -2,27 +2,18 @@
 
 The roadmap is deliberately milestone-based. Do not start every subsystem at once. Each milestone should end with a runnable result, tests, updated docs, and a short report of known limitations.
 
-## Milestone 0 — Repository foundation
+## Milestone 1 — Compiler foundation
 
-- Verify the root Cargo virtual workspace and repository hygiene.
-- Establish focused crate and package boundaries only where needed.
-- Add formatting, linting, test, and CI conventions.
-- Record Rust toolchain/MSRV and JavaScript package-manager choices.
+- [x] Provide a small CLI with a `build` command.
+- [x] Discover a minimal Myrid project configuration and entry point.
+- [x] Parse a deliberately small, documented TSX subset using Oxc.
+- [x] Lower a simple component into ordinary browser JavaScript.
+- [x] Emit a minimal `dist/index.html` and JavaScript asset.
+- [x] Produce useful source-located diagnostics for invalid input.
 
-**Exit criteria:** clean workspace metadata, documented commands, formatting and basic CI checks working.
+**Exit criteria:** a tiny example compiles and runs in a browser without React, with golden output and browser smoke verification.
 
-## Milestone 1 — Minimal compiler vertical slice
-
-- Provide a small CLI with a `build` command.
-- Discover a minimal Myrid project configuration and entry point.
-- Parse a deliberately small, documented TSX subset using a maintained parser/tooling dependency.
-- Lower a simple component into ordinary browser JavaScript.
-- Emit a minimal `dist/index.html` and JavaScript asset.
-- Produce useful source-located diagnostics for invalid input.
-
-**Exit criteria:** a tiny example compiles and runs in a browser without React. Include golden tests for generated output and at least one browser smoke test if the environment supports it.
-
-## Milestone 2 — Reactive runtime and targeted updates
+## Milestone 2 — Reactive runtime
 
 - [x] Add a separate first-party browser runtime with signals, effects, dynamic dependency tracking,
   effect disposal, cleanup callbacks, and nested-effect ownership.
@@ -30,12 +21,10 @@ The roadmap is deliberately milestone-based. Do not start every subsystem at onc
   expression children backed by stable text nodes and targeted updates.
 - [x] Keep event bindings in static DOM creation and verify they update reactive state without
   duplicate registration.
-- [ ] Define general component invocation and child/property semantics.
 
-**Status:** The reactive runtime and counter slice are implemented and browser-smoke tested.
-Application and component lifecycle work is tracked in Milestone 3.
+**Status:** Implemented and browser-smoke tested.
 
-## Milestone 3 — Lifecycle and ownership infrastructure
+## Milestone 3 — Lifecycle and ownership
 
 - [x] Add root and nested owner scopes for effects, nested scopes, cleanup callbacks, and listeners.
 - [x] Define deterministic recursive disposal, cleanup ordering, idempotence, and cleanup error
@@ -45,15 +34,14 @@ Application and component lifecycle work is tracked in Milestone 3.
 - [x] Register generated event listeners with the application owner and remove them on disposal.
 - [x] Test runtime ownership and actual browser mount, unmount, and remount behavior.
 
-**Status:** The application-level lifecycle foundation is implemented. General component
-composition, component-local mount semantics, and restoration of content replaced at mount time are
-not part of this milestone.
+**Status:** Implemented and browser-smoke tested.
 
-## Milestone 4 — Project graph and modular output
+## Milestone 4 — Project graph and bundling
 
 - [x] Build a deterministic graph of reachable local TypeScript and TSX modules, static imports,
   re-exports, configured entries, and the first-party runtime.
-- [x] Resolve relative imports with explicit/extensionless/index rules and reject root escapes.
+- [x] Resolve relative imports with explicit/extensionless/trailing-slash/index rules and reject
+  root escapes (including symlinks).
 - [x] Identify shared and unused source modules, duplicate references, and circular dependency
   groups without rejecting valid cycles.
 - [x] Emit one content-fingerprinted browser ES module per reachable source module and preserve
@@ -64,64 +52,91 @@ not part of this milestone.
 - [ ] Add export-level validation and tree shaking after module semantics are broader.
 - [ ] Add dynamic route/feature imports as part of route-level loading work.
 
-**Status:** The static project-graph foundation is implemented. General component composition,
-package resolution, dynamic imports, route navigation, and export-level tree shaking remain outside
-this milestone.
+**Status:** Implemented and verified.
 
-**Exit criteria:** multiple named entries can share local modules; output is deterministic and
-browser-native; missing and escaping imports receive source-located diagnostics; cycles and module
-relationships are represented in the manifest.
+## Milestone 5 — Component composition
 
-## Milestone 5 — SPA router and static deployment
+- [x] Lower JSX across all reachable `.tsx` modules before Oxc TypeScript type removal.
+- [x] Support reusable function components (named and default exports, arrow components, member
+  references, typed props interfaces/type aliases, and destructured props) without auto-mounting on
+  import.
+- [x] Pass isolated props objects without auto-unwrapping signals; support static/dynamic DOM
+  attributes and owner-scoped event handlers (`onClick`, `onInput`, `onChange`, `onSubmit`,
+  `onFocus`, `onBlur`, `onKeyDown`, `onKeyUp`).
+- [x] Implement opaque lazy default `children` via `createChildren` and reactive persistent-marker
+  insertion via `insert` (including array children matching `MyridChildren`).
+- [x] Give every mounted and nested component instance an independent `createOwner` scope with
+  recursive disposal, listener cleanup, and partial-initialization rollback on render errors.
+- [x] Add compiler, runtime, and browser smoke tests covering composition, props, lazy children,
+  array children, signal props, independent lifecycle, conditional toggling, and error handling.
+- [ ] Add named slots, fragments, multi-root components, and keyed list reconciliation in future
+  language/runtime work.
+
+**Status:** Implemented and verified.
+
+## Milestone 6 — Codebase size governance
+
+- [x] Establish a centralized physical line-count policy in `scripts/file-size-policy.json` with
+  documented classification precedence, exclusions, and strict exception requirements.
+- [x] Implement a zero-dependency Node.js checker (`scripts/check-file-sizes.mjs`) and unit tests
+  (`scripts/check-file-sizes.test.mjs`).
+- [x] Audit the full repository, assess files approaching warning thresholds, and confirm zero
+  unexplained hard-limit violations.
+- [x] Document module organization in `docs/engineering/CODE_ORGANIZATION.md` and policy details in
+  `docs/engineering/FILE_SIZE_POLICY.md`.
+- [x] Add a concise repository navigation protocol to `AGENTS.md`.
+- [x] Complete the Milestone 5 regression checks (test-count delta audit and `MyridChildren` array
+  runtime alignment).
+
+**Status:** Implemented and verified. (No CI configuration exists in the repository yet; integrate
+`npm run check:file-sizes` when CI is introduced.)
+
+## Milestone 7 — Styling and CSS compilation
+
+- [x] Select and document a maintained Rust CSS parser/transformer with CSS Modules support and
+  record its license and feature tradeoffs.
+- [x] Add project-graph edges for global CSS and default CSS Module imports, with source-located
+  missing-path and root-escape diagnostics.
+- [x] Compile standard CSS, media queries, keyframes, custom properties, and nesting; minify
+  production output and retain readable development output.
+- [x] Generate deterministic, collision-free CSS Module class names and native ESM mapping files.
+- [x] Emit hashed stylesheets and local `url()` assets, preserve HTTP(S)/data URLs, and rewrite
+  safe local paths.
+- [x] Add deterministic stylesheet ordering, deduplicated HTML links, and manifest schema version
+  2 stylesheet and asset records.
+- [x] Add parser, graph/output, hash, import-form, and real Firefox browser coverage.
+- [ ] Add file watching, incremental rebuilds, a development server, preview mode, and CSS source
+  maps in later work.
+
+**Status:** Implemented and verified. Development and production builds are selected with
+`mode = "development"` or `mode = "production"` in `myrid.toml`; editing a file still requires a
+new `myrid build` invocation.
+
+## Milestone 8 — SPA routing and static deployment
 
 - Add client-side route matching and navigation.
 - Define loading, error, and not-found behavior.
-- Document static-host fallback rules.
-- Add an example static deployment configuration.
+- Document static-host fallback rules (missing assets return real 404s) and add an example static
+  deployment configuration.
 
 **Exit criteria:** direct navigation to application routes works with a proper host fallback; missing assets still return 404.
 
-## Milestone 6 — Styling pipeline and developer server
+## Milestone 9 — Adaptive module delivery
 
-- Support external CSS and a clearly defined component style strategy.
-- Add file watching and incremental rebuilds.
-- Add a development server and a release-like preview mode.
-- Add diagnostics and source maps where practical.
-
-**Exit criteria:** editing a component or stylesheet updates the preview and reports useful errors without confusing development and production output.
-
-## Milestone 7 — First-party communication libraries
-
-- Add typed wrappers for Fetch, WebSocket, EventSource, and Streams.
-- Define cancellation, timeout, errors, auth hooks, and reconnection semantics.
-- Test network failures and lifecycle cleanup.
-
-**Exit criteria:** examples use the first-party client without Axios and handle failure states predictably.
-
-## Milestone 8 — FastAPI integration
-
-- Create an independently installable Python package.
-- Serve compiled static output and implement explicit SPA fallback behavior.
-- Avoid swallowing API, WebSocket, or missing-asset routes.
-- Add OpenAPI-to-TypeScript generation as a separately testable feature.
-
-**Exit criteria:** a documented FastAPI example serves the static SPA and its API/WebSocket endpoints without coupling FastAPI to the compiler.
-
-## Milestone 9 — Optimization, adaptive delivery, and reporting
-
-- Add benchmark fixtures and baseline measurements.
-- Implement additional safe optimization passes.
-- Add optimization reports and original/generated inspection.
+- Add benchmark fixtures, baseline measurements, and safe optimization passes.
 - Compare eager, progressive, and hybrid loading strategies.
-- Add adaptive selection only when data shows it improves time to useful content.
+- Add adaptive selection only when data shows it improves time to useful content, with a tested
+  fallback when connection-quality signals are unavailable.
 
-**Exit criteria:** repeatable benchmarks, documented semantic guarantees, and a tested fallback when connection-quality signals are unavailable.
+**Exit criteria:** repeatable benchmarks, documented semantic guarantees, and tested fallbacks.
 
-## Milestone 10 — Editor and ecosystem tooling
+## Milestone 10 — FastAPI integration and developer ecosystem
 
-- Add Myrid VS Code commands, snippets, diagnostics, and project helpers.
-- Add an LSP if framework-specific language intelligence warrants it.
-- Add formatter/linter rules once syntax and style conventions are stable.
-- Expand docs, examples, compatibility tests, and release automation.
+- Add first-party browser communication wrappers (Fetch, WebSocket, EventSource, Streams) without
+  Axios.
+- Create an independently installable Python FastAPI package with explicit SPA fallback rules and
+  OpenAPI-to-TypeScript generation.
+- Add VS Code commands/snippets/diagnostics, an optional LSP if justified, formatter/linter rules,
+  and release automation.
 
-**Exit criteria:** a new user can create, edit, run, inspect, test, and build an example application using documented tools.
+**Exit criteria:** a documented FastAPI example serves the static SPA and its API/WebSocket endpoints without coupling FastAPI to the compiler, with documented developer tooling.

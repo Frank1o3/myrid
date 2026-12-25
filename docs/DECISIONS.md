@@ -94,9 +94,9 @@ checking as a separate invocation of TypeScript tooling. Use Oxc's TypeScript tr
 type-syntax removal in ordinary project modules, with its JSX transform explicitly disabled. JSX
 lowering for the primary entry remains Myrid-owned.
 
-The Oxc Rust crates are MIT licensed and support TSX parsing. This release requires Rust 1.98, so
-the workspace declares `rust-version = "1.98"` instead of leaving that dependency requirement
-implicit. The parser, visitor, semantic builder, transformer, and code generator are compiled into
+The Oxc Rust crates are MIT licensed and support TSX parsing. Oxc 0.164 requires Rust 1.98; the
+workspace currently declares `rust-version = "1.100.1"` alongside its dependency lockfile. The
+parser, visitor, semantic builder, transformer, and code generator are compiled into
 the Rust CLI; they add no browser runtime dependency. The transformer increases compiler build work
 and is used only for TypeScript syntax removal and static syntax diagnostics. Revisit the version
 and MSRV together if a later Oxc release or a different parser changes compatibility or maintenance
@@ -108,9 +108,11 @@ remain build-time dependencies; they are not included in generated browser asset
 Rust crates are MIT licensed and increase compiler build work, but likewise add no browser runtime
 weight.
 
-Use Serde JSON for deterministic manifest serialization and SHA-2 0.10 for SHA-256 asset and
-manifest fingerprints. JSON serialization and SHA-256 have no standard-library implementation.
-Both dependencies are build-only and MIT / Apache-2.0 licensed; neither enters browser output.
+Use Serde JSON for deterministic manifest serialization and SHA-2 0.11 for SHA-256 asset and
+manifest fingerprints (with lowercase hex encoding via a small internal `std::fmt::Write` helper
+since `hybrid-array` 0.4 does not implement `LowerHex`). JSON serialization and SHA-256 have no
+standard-library implementation. Both dependencies are build-only and MIT / Apache-2.0 licensed;
+neither enters browser output.
 
 ## D-015: Reactive runtime API and targeted expression updates
 
@@ -162,28 +164,107 @@ ownership and cleanup are prerequisites for safely adding independently loaded f
 Represent each reachable local `.ts` or `.tsx` file as a graph module. Static imports and
 re-exports create edges; `@myrid/runtime` is a separate first-party graph dependency. Resolve only
 relative project paths plus the runtime specifier. Extensionless resolution checks `.ts`, `.tsx`,
-`index.ts`, then `index.tsx`; explicit `.js` and `.jsx` map to TypeScript source equivalents.
-Canonical paths must remain inside the project root. Do not add npm package resolution in this
-milestone.
+`index.ts`, then `index.tsx`; trailing-slash specifiers check only index files; explicit `.js` and
+`.jsx` map to TypeScript source equivalents. Canonical paths must remain inside the project root.
+Do not add npm package resolution in this milestone. Value-position imports of type-only symbols
+without the `type` keyword remain graph edges until export-level analysis is added.
 
 Emit one ordinary browser ES module for each reachable source file and preserve import/export
 boundaries, including valid cycles. Do not create a concatenated module format or execute modules
 inside Myrid. Additional named entries are configured under `[entries]`; the existing `entry` stays
 the primary `app` entry used by `index.html`. Dynamic imports and route splitting remain future work.
 
-The version 1 manifest records named entries, emitted module relationships, the separate runtime,
-and graph analysis for unused source files, duplicate references, shared modules, and circular
-groups. Asset names use a deterministic transitive graph fingerprint, while manifest `sha256`
-fields identify the final emitted bytes. Output files from earlier builds are not deleted
-automatically because the output directory may contain user-managed files.
+The initial version 1 manifest recorded named entries, emitted module relationships, the separate
+runtime, and graph analysis for unused source files, duplicate references, shared modules, and
+circular groups. Asset names use a deterministic transitive graph fingerprint, while manifest
+`sha256` fields identify final emitted bytes. Schema version 2 and its stylesheet fields are
+recorded in D-021. Output files from earlier builds are not deleted automatically because the
+output directory may contain user-managed files.
+
+## D-019: Component composition, lazy children, reactive properties, and component-local ownership
+
+**Status: Provisional — Milestone 5 foundation**
+
+Components are ordinary TypeScript/TSX functions returning a single DOM `Node`. No virtual DOM,
+hook runtime, or React compatibility layer is introduced. The compiler lowers JSX across all
+reachable `.tsx` modules directly to `@myrid/runtime` calls before running Oxc's TypeScript
+transformer (`JsxOptions::disable()`, `SemanticBuilder::with_enum_eval(true)`), ensuring component
+value imports are never pruned as unused type imports and all TypeScript annotations (`interface`,
+`type`, `enum`, `as`, `satisfies`, typed parameters, destructuring) are stripped cleanly.
+
+- **Invocation and ownership**: Every nested component call lowers to
+  `renderComponent(Component, props)`, creating a fresh child `createOwner` scope attached to the
+  active owner (with `activeObserver = null` so setup-time signal reads do not subscribe parent
+  effects). Root mounting uses `mount(Component, target, props)` with per-target `WeakMap`
+  replacement and idempotent `dispose()`. Thrown errors or non-`Node` return values trigger
+  immediate disposal of partial component work before propagating.
+- **Properties**: Each invocation passes a fresh plain `props` object for isolation. Signals passed
+  as props are **never** auto-unwrapped; receiving components subscribe explicitly via
+  `props.sig.get()`. Dynamic intrinsic element attributes update directly via `effect` + `setProp`;
+  event listeners register once via `listen` (supporting owner scopes and effect scopes via local
+  `AbortController`) and ignore nullish optional handlers.
+- **Default children**: JSX children passed to a component lower to an opaque, symbol-branded lazy
+  `ChildContent` callback (`createChildren((parent) => ...)`). Children execute only when inserted
+  by the receiving component via `insert`, inside a child owner scope attached to that slot's
+  effect, building into a `DocumentFragment` before inserting before a persistent empty `Text`
+  marker node. Plain callback functions in child position are never executed as renderers.
+  `insert` also recursively mounts arrays of `MyridChildren` (and disposes all owned
+  `ChildContent` scopes inside them) so runtime behavior matches the public TypeScript type.
+- **Module boundaries**: Reusable `.tsx` component modules support named and default exports and
+  never auto-mount when imported. Any `.tsx` module containing JSX automatically receives a
+  compiler-generated `@myrid/runtime` dependency edge. Only the primary `app` entry emits
+  `mountApp(target)` and `export default mountApp()` (so `export default` is reserved in the
+  primary entry).
+- **Deferred**: Named slots, JSX fragments, multi-root components, keyed list reconciliation, and
+  SPA routing remain separate future milestones.
+
+## D-020: Codebase size governance and AI navigation protocol
+
+**Status: Settled — Milestone 6 maintainability baseline**
+
+Maintain a centralized physical line-count policy in `scripts/file-size-policy.json` enforced by a
+zero-dependency Node.js checker (`scripts/check-file-sizes.mjs`, invoked via
+`npm run check:file-sizes`). Thresholds apply to tracked and non-ignored untracked files across
+eight categories (Rust, TypeScript/JavaScript, Python, type-only files, tests, Markdown docs,
+agent instructions, and configuration), excluding generated outputs, lockfiles, and binaries.
+
+Warnings prompt an architectural assessment without forcing arbitrary splits; hard limits fail the
+checker unless covered by an explicit, justified, upper-bounded entry in `exceptions`. Keep
+detailed conventions in `docs/engineering/FILE_SIZE_POLICY.md` and
+`docs/engineering/CODE_ORGANIZATION.md` so `AGENTS.md` stays concise with a targeted repository
+navigation protocol.
+
+## D-021: Rust CSS compiler and static stylesheet delivery
+
+**Status: Provisional — Milestone 7**
+
+Use `lightningcss` `1.0.0-alpha.72` for standards-based CSS parsing, nesting, CSS Modules,
+minification, dependency analysis, and serialization. It is a Rust-native compiler library with no
+browser runtime cost. Disable its default features to avoid bundler, Node.js, and source-map
+features that this milestone does not use. The crate is MPL-2.0 licensed; keep the [license
+text](../licenses/MPL-2.0.md) with the repository. This alpha is a deliberate tradeoff for its integrated CSS Modules and
+dependency analysis; revisit the pinned version and API stability before a public release.
+
+Global `.css` imports are side effects. CSS Module `.module.css` imports require one default JS
+binding. Local class names use the full hex encoding of their normalized project-relative module
+ID plus the local name, an injective and deterministic prefix shared by CSS selectors and exported
+mapping values. The generated mapping is an ordinary ESM module with a frozen null-prototype object.
+CSS Modules `composes` and named exports are deferred.
+
+The compiler retains CSS `@import` as a reference to a separately hashed stylesheet, records that
+edge in the manifest, and rejects cycles. Root stylesheet links follow depth-first module import
+order and are deduplicated per entrypoint. Relative `url()` assets resolve from the stylesheet,
+must stay inside the project root after canonicalization, and are copied under content hashes;
+data and HTTP(S) URLs remain unchanged. Schema version 2 adds entrypoint stylesheet lists and
+stylesheet/media records; manifest consumers must check the version before reading the new fields.
+Development mode prints readable CSS, while production mode minifies before hashing.
 
 ## Open questions to resolve with working examples
 
-1. General component composition and component-local ownership semantics.
-2. Broader JSX transform strategy and TSX subset beyond the initial compiler proof.
-3. Whether to keep Oxc as the long-term parser/code-generation dependency as its API evolves.
-4. CSS scoping and utility-class strategy.
-5. Route declaration and chunk-boundary controls.
-6. Source-map format and generated-code inspection experience.
-7. Supported browser baseline and required fallback behavior.
-8. Whether SSR/static pre-rendering is worth adding after the client-side architecture is proven.
+1. Named slots, fragments, multi-root components, and keyed list reconciliation.
+2. Whether to keep Oxc as the long-term parser/code-generation dependency as its API evolves.
+3. CSS Module composition, global selectors, and utility-class strategy.
+4. Route declaration and chunk-boundary controls.
+5. Source-map format and generated-code inspection experience.
+6. Supported browser baseline and required fallback behavior.
+7. Whether SSR/static pre-rendering is worth adding after the client-side architecture is proven.

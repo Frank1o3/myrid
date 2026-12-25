@@ -75,7 +75,7 @@ pub(crate) fn compile_typescript_module(
             source_path,
             source,
             span.start as usize,
-            "JSX is supported only in the configured application entry; general component composition is not implemented",
+            "JSX is only supported in .tsx modules lowered by Myrid",
         ));
     }
     if let Some(span) = restrictions.dynamic_import {
@@ -90,6 +90,7 @@ pub(crate) fn compile_typescript_module(
     let mut program = parsed.program;
     let semantic = SemanticBuilder::new()
         .with_excess_capacity(2.0)
+        .with_enum_eval(true)
         .build(&program);
     if let Some(diagnostic) = semantic.diagnostics.first() {
         let location = diagnostic
@@ -145,6 +146,24 @@ pub(crate) fn rewrite_import_specifiers(
 
     let mut ranges = Vec::new();
     for statement in &parsed.program.body {
+        if let Statement::ImportDeclaration(import) = statement {
+            let specifier = import.source.value.display().to_string();
+            let side_effect_only = import
+                .specifiers
+                .as_ref()
+                .is_none_or(|specifiers| specifiers.is_empty());
+            if side_effect_only
+                && specifier.ends_with(".css")
+                && !specifier.ends_with(".module.css")
+            {
+                ranges.push((
+                    import.span.start as usize,
+                    import.span.end as usize,
+                    String::new(),
+                ));
+                continue;
+            }
+        }
         let import_source = match statement {
             Statement::ImportDeclaration(import) => Some(&import.source),
             Statement::ExportFromDeclaration(export) => Some(&export.source),
@@ -244,8 +263,8 @@ mod tests {
             "export const view = <main />;",
             &BTreeMap::new(),
         )
-        .expect_err("only the application entry is lowered as TSX");
-        assert!(jsx.to_string().contains("general component composition"));
+        .expect_err("raw TypeScript module compilation must not emit JSX");
+        assert!(jsx.to_string().contains("only supported in .tsx modules"));
     }
 
     #[test]
@@ -257,5 +276,46 @@ mod tests {
         assert!(!output.contains("from \"./types\""));
         assert!(output.contains("export const size"));
         assert!(!output.contains(": Shape"));
+    }
+
+    #[test]
+    fn transforms_typescript_syntax_into_parseable_esm_javascript() {
+        let source = "\
+import { base, type Label } from './shared';
+interface Box { value: number; label: Label }
+type MaybeBox = Box | null;
+export enum Mode { Off = 0, On = 1 }
+export const box = { value: base as number, label: 'ok' } satisfies Box;
+export const empty: MaybeBox = null;
+";
+        let replacements =
+            BTreeMap::from([("./shared".to_owned(), "./shared.ts.abc.js".to_owned())]);
+        let output =
+            compile_typescript_module(Path::new("src/types_demo.ts"), source, &replacements)
+                .expect("transform TypeScript module");
+
+        assert!(output.contains("from \"./shared.ts.abc.js\""));
+        for forbidden in [
+            "interface ",
+            "type MaybeBox",
+            "satisfies ",
+            " as number",
+            "Label",
+        ] {
+            assert!(
+                !output.contains(forbidden),
+                "unexpected TypeScript syntax `{forbidden}` in:\n{output}"
+            );
+        }
+        assert!(output.contains("export let Mode") || output.contains("export var Mode"));
+
+        let allocator = oxc_allocator::Allocator::default();
+        let parsed =
+            oxc_parser::Parser::new(&allocator, &output, oxc_span::SourceType::mjs()).parse();
+        assert!(
+            parsed.diagnostics.is_empty() && !parsed.fatal_error,
+            "generated JS failed to parse as ESM:\n{output}\n{:?}",
+            parsed.diagnostics
+        );
     }
 }

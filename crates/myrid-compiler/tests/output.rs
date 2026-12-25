@@ -1,0 +1,596 @@
+use sha2::{Digest, Sha256};
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+use serde_json::Value;
+
+use myrid_compiler::build_project;
+
+static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
+
+struct TestDirectory(PathBuf);
+
+impl TestDirectory {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "myrid-output-test-{}-{}",
+            std::process::id(),
+            NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(path.join("src")).expect("create temporary project");
+        fs::write(path.join("myrid.toml"), "entry = \"src/main.tsx\"\n")
+            .expect("write project config");
+        fs::write(
+            path.join("src/main.tsx"),
+            "function App() { return <main>Hello</main>; }",
+        )
+        .expect("write entry point");
+        Self(path)
+    }
+
+    fn write(&self, relative: &str, source: &str) {
+        let path = self.0.join(relative);
+        fs::create_dir_all(path.parent().expect("test source has a parent"))
+            .expect("create source directory");
+        fs::write(path, source).expect("write source module");
+    }
+}
+
+impl Drop for TestDirectory {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[test]
+fn writes_hashed_modules_html_and_versioned_manifest() {
+    let project = TestDirectory::new();
+    let report = build_project(&project.0).expect("build sample project");
+
+    assert_eq!(report.html, project.0.join("dist/index.html"));
+    assert!(
+        report
+            .javascript
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with("app."))
+    );
+    assert!(
+        report
+            .javascript
+            .extension()
+            .is_some_and(|extension| extension == "js")
+    );
+    let html = fs::read_to_string(&report.html).expect("read generated HTML");
+    let javascript = fs::read_to_string(&report.javascript).expect("read generated JS");
+    let manifest_text = fs::read_to_string(&report.manifest).expect("read generated manifest");
+    let manifest: Value = serde_json::from_str(&manifest_text).expect("parse manifest JSON");
+    assert_eq!(manifest["schema_version"], 2);
+    assert!(
+        html.contains(
+            &report
+                .javascript
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        )
+    );
+    assert!(javascript.contains("__myridDocument.createElement(\"main\")"));
+    assert!(report.runtime.is_some());
+    assert!(manifest["runtime"]["file"].as_str().is_some());
+    assert!(report.manifest.is_file());
+    for forbidden in ["React", "require(", "process.", "Buffer", "node:"] {
+        assert!(
+            !javascript.contains(forbidden),
+            "unexpected `{forbidden}` in generated code"
+        );
+    }
+}
+
+#[test]
+fn emits_local_typescript_and_tsx_dependencies_as_separate_modules() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "import { message } from './copy'; function App() { return <main>{message}</main>; }",
+    );
+    project.write(
+        "src/copy.tsx",
+        "export const message: string = 'from a TSX module';",
+    );
+
+    let report = build_project(&project.0).expect("build project modules");
+    let javascript = fs::read_to_string(&report.javascript).expect("read entry output");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let dependency = manifest["modules"]
+        .as_array()
+        .expect("manifest modules are an array")
+        .iter()
+        .find(|module| module["id"] == "src/copy.tsx")
+        .expect("TSX dependency is emitted");
+    let dependency_path = project.0.join("dist").join(
+        dependency["file"]
+            .as_str()
+            .expect("dependency output path is a string"),
+    );
+    let dependency_js = fs::read_to_string(dependency_path).expect("read TSX dependency");
+    assert!(javascript.contains("from \"./modules/src/copy.tsx."));
+    assert!(dependency_js.contains("export const message = \"from a TSX module\";"));
+    assert!(!dependency_js.contains(": string"));
+}
+
+#[test]
+fn identifies_shared_modules_and_emits_multiple_entrypoints() {
+    let project = TestDirectory::new();
+    project.write(
+        "myrid.toml",
+        "entry = \"src/main.tsx\"\n[entries]\nadmin = \"src/admin.ts\"\n",
+    );
+    project.write(
+        "src/main.tsx",
+        "import { value } from './shared'; function App() { return <main>{value}</main>; }",
+    );
+    project.write(
+        "src/admin.ts",
+        "import { value } from './shared'; export const admin = value;",
+    );
+    project.write("src/shared.ts", "export const value: string = 'shared';");
+
+    let report = build_project(&project.0).expect("build multiple entries");
+    assert_eq!(report.entrypoints.len(), 2);
+    assert!(report.entrypoints["admin"].is_file());
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let modules = manifest["modules"].as_array().expect("modules array");
+    let shared_matches = modules
+        .iter()
+        .filter(|module| module["id"] == "src/shared.ts")
+        .collect::<Vec<_>>();
+    assert_eq!(shared_matches.len(), 1);
+    let shared = shared_matches[0];
+    assert_eq!(shared["shared"], true);
+    assert_eq!(shared["entrypoints"], serde_json::json!(["admin", "app"]));
+    let shared_file = shared["file"].as_str().expect("shared file path");
+    let shared_name = shared_file
+        .rsplit('/')
+        .next()
+        .expect("shared file has a basename");
+    let app_js = fs::read_to_string(&report.javascript).expect("read app module");
+    let admin_js = fs::read_to_string(&report.entrypoints["admin"]).expect("read admin module");
+    assert!(app_js.contains(&format!("./modules/src/{shared_name}")));
+    assert!(admin_js.contains(&format!("../modules/src/{shared_name}")));
+    assert!(
+        manifest["entrypoints"]["admin"]["file"]
+            .as_str()
+            .is_some_and(|file| file.starts_with("assets/entries/admin."))
+    );
+}
+
+#[test]
+fn preserves_valid_cycles_and_reports_duplicate_references() {
+    let project = TestDirectory::new();
+    project.write(
+            "src/main.tsx",
+            "import { first } from './first'; import './first.ts'; function App() { return <main>{first}</main>; }",
+        );
+    project.write(
+        "src/first.ts",
+        "import { second } from './second'; export const first = second;",
+    );
+    project.write(
+        "src/second.ts",
+        "import { first } from './first'; export const second = first;",
+    );
+
+    let report = build_project(&project.0).expect("cycles remain valid modules");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    assert_eq!(
+        manifest["analysis"]["duplicate_dependencies"][0]["references"],
+        2
+    );
+    assert_eq!(
+        manifest["analysis"]["circular_dependencies"][0],
+        serde_json::json!(["src/first.ts", "src/second.ts"])
+    );
+    for module in manifest["modules"].as_array().expect("modules array") {
+        let output = project
+            .0
+            .join("dist")
+            .join(module["file"].as_str().unwrap());
+        let code = fs::read_to_string(output).expect("read emitted module");
+        assert!(code.starts_with("import ") || code.starts_with("export "));
+    }
+}
+
+#[test]
+fn generated_graph_and_asset_names_are_deterministic() {
+    let project = TestDirectory::new();
+    project.write(
+        "myrid.toml",
+        "entry = \"src/main.tsx\"\n[entries]\nother = \"src/other.ts\"\n",
+    );
+    project.write(
+        "src/main.tsx",
+        "import { value } from './value'; function App() { return <main>{value}</main>; }",
+    );
+    project.write("src/value.ts", "export const value = 'stable';");
+    project.write("src/other.ts", "export const other = 'independent';");
+
+    let first = build_project(&project.0).expect("first build");
+    let first_manifest = fs::read_to_string(&first.manifest).expect("first manifest");
+    let first_javascript = fs::read_to_string(&first.javascript).expect("first app module");
+    let second = build_project(&project.0).expect("second build");
+    assert_eq!(first.javascript, second.javascript);
+    assert_eq!(first.entrypoints["other"], second.entrypoints["other"]);
+    assert_eq!(
+        first_manifest,
+        fs::read_to_string(second.manifest).expect("second manifest")
+    );
+    assert_eq!(
+        first_javascript,
+        fs::read_to_string(second.javascript).expect("second app module")
+    );
+
+    let manifest: Value = serde_json::from_str(&first_manifest).expect("parse manifest");
+    for module in manifest["modules"].as_array().expect("modules array") {
+        let bytes = fs::read(
+            project
+                .0
+                .join("dist")
+                .join(module["file"].as_str().expect("module file")),
+        )
+        .expect("read emitted module bytes");
+        assert_eq!(module["sha256"], sha256(&bytes));
+    }
+    let runtime_bytes = fs::read(
+        project
+            .0
+            .join("dist")
+            .join(manifest["runtime"]["file"].as_str().expect("runtime file")),
+    )
+    .expect("read emitted runtime bytes");
+    assert_eq!(manifest["runtime"]["sha256"], sha256(&runtime_bytes));
+
+    project.write("src/value.ts", "export const value = 'updated';");
+    let third = build_project(&project.0).expect("third build");
+    assert_ne!(first.javascript, third.javascript);
+    assert_eq!(first.entrypoints["other"], third.entrypoints["other"]);
+}
+
+#[test]
+fn browser_modules_have_no_node_runtime_references() {
+    let project = TestDirectory::new();
+    project.write(
+            "src/main.tsx",
+            "import { count } from './nested/state'; function App() { return <main>{count.get()}</main>; }",
+        );
+    project.write(
+        "src/nested/state.ts",
+        "import { signal } from '@myrid/runtime'; export const count = signal(1);",
+    );
+    let report = build_project(&project.0).expect("build browser modules");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let runtime_name = manifest["runtime"]["file"]
+        .as_str()
+        .expect("runtime file path")
+        .rsplit('/')
+        .next()
+        .expect("runtime filename");
+    let app_js = fs::read_to_string(&report.javascript).expect("read app module");
+    assert!(app_js.contains(&format!("./{runtime_name}")));
+    let state_file = manifest["modules"]
+        .as_array()
+        .expect("modules array")
+        .iter()
+        .find(|module| module["id"] == "src/nested/state.ts")
+        .expect("state module exists")["file"]
+        .as_str()
+        .expect("state file path");
+    let state_js =
+        fs::read_to_string(project.0.join("dist").join(state_file)).expect("read state module");
+    assert!(state_js.contains(&format!("../../../{runtime_name}")));
+    for path in report.entrypoints.values() {
+        let javascript = fs::read_to_string(path).expect("read entry module");
+        for forbidden in ["require(", "process.", "Buffer", "node:"] {
+            assert!(!javascript.contains(forbidden));
+        }
+    }
+    let runtime =
+        fs::read_to_string(report.runtime.expect("runtime emitted")).expect("read runtime module");
+    for forbidden in ["require(", "process.", "Buffer", "node:"] {
+        assert!(!runtime.contains(forbidden));
+    }
+}
+
+#[test]
+fn cycle_member_changes_invalidate_cycle_and_dependents_only() {
+    let project = TestDirectory::new();
+    project.write(
+        "myrid.toml",
+        "entry = \"src/main.tsx\"\n[entries]\nstandalone = \"src/standalone.ts\"\n",
+    );
+    project.write(
+        "src/main.tsx",
+        "import { first } from './first'; function App() { return <main>{first()}</main>; }",
+    );
+    project.write(
+            "src/first.ts",
+            "import { second } from './second'; export const first = () => second() + 1; export const seed = 1;",
+        );
+    project.write(
+        "src/second.ts",
+        "import { seed } from './first'; export const second = () => seed;",
+    );
+    project.write("src/standalone.ts", "export const standalone = 'isolated';");
+
+    let before = build_project(&project.0).expect("initial cyclic build");
+    let before_manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&before.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let before_files = |id: &str| {
+        before_manifest["modules"]
+            .as_array()
+            .expect("modules array")
+            .iter()
+            .find(|module| module["id"] == id)
+            .expect("module present")["file"]
+            .as_str()
+            .expect("file string")
+            .to_owned()
+    };
+
+    project.write(
+        "src/second.ts",
+        "import { seed } from './first'; export const second = () => seed + 10;",
+    );
+    let after = build_project(&project.0).expect("rebuilt cyclic build");
+    let after_manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&after.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let after_files = |id: &str| {
+        after_manifest["modules"]
+            .as_array()
+            .expect("modules array")
+            .iter()
+            .find(|module| module["id"] == id)
+            .expect("module present")["file"]
+            .as_str()
+            .expect("file string")
+            .to_owned()
+    };
+
+    assert_ne!(before.javascript, after.javascript);
+    assert_ne!(before_files("src/first.ts"), after_files("src/first.ts"));
+    assert_ne!(before_files("src/second.ts"), after_files("src/second.ts"));
+    assert_eq!(
+        before_files("src/standalone.ts"),
+        after_files("src/standalone.ts")
+    );
+    assert_eq!(
+        before.entrypoints["standalone"],
+        after.entrypoints["standalone"]
+    );
+    assert_eq!(
+        after_manifest["analysis"]["circular_dependencies"],
+        serde_json::json!([["src/first.ts", "src/second.ts"]])
+    );
+}
+
+#[test]
+fn manifest_records_reexports_and_all_emitted_imports_resolve() {
+    let project = TestDirectory::new();
+    project.write(
+        "myrid.toml",
+        "entry = \"src/main.tsx\"\n[entries]\nworker = \"src/worker.ts\"\n",
+    );
+    project.write(
+        "src/main.tsx",
+        "import { greet } from './barrel'; function App() { return <main>{greet}</main>; }",
+    );
+    project.write(
+        "src/barrel.ts",
+        "export { greet } from './leaf'; export * from './extra';",
+    );
+    project.write("src/leaf.ts", "export const greet = 'hello';");
+    project.write(
+        "src/extra.ts",
+        "import { signal } from '@myrid/runtime'; export const count = signal(0);",
+    );
+    project.write(
+        "src/worker.ts",
+        "import { count } from './extra'; export const current = () => count.get();",
+    );
+
+    let report = build_project(&project.0).expect("build re-export graph");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let modules = manifest["modules"].as_array().expect("modules array");
+    let ids = modules
+        .iter()
+        .map(|module| module["id"].as_str().expect("module id").to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert_eq!(ids.len(), modules.len());
+
+    let barrel = modules
+        .iter()
+        .find(|module| module["id"] == "src/barrel.ts")
+        .expect("barrel module present");
+    assert_eq!(
+        barrel["reexports"],
+        serde_json::json!(["src/extra.ts", "src/leaf.ts"])
+    );
+    assert_eq!(
+        barrel["dependencies"],
+        serde_json::json!(["src/extra.ts", "src/leaf.ts"])
+    );
+
+    let dist = project.0.join("dist");
+    for (name, entry) in manifest["entrypoints"]
+        .as_object()
+        .expect("entrypoints object")
+    {
+        let entry_id = entry["module"].as_str().expect("entry module id");
+        let entry_file = entry["file"].as_str().expect("entry file");
+        let matched = modules
+            .iter()
+            .find(|module| module["id"] == entry_id)
+            .unwrap_or_else(|| panic!("entrypoint `{name}` missing from modules"));
+        assert_eq!(matched["file"], entry_file);
+        assert!(dist.join(entry_file).is_file());
+    }
+
+    for module in modules {
+        let file = module["file"].as_str().expect("module file");
+        let full_path = dist.join(file);
+        let bytes = fs::read(&full_path).expect("read emitted module");
+        assert_eq!(module["sha256"], sha256(&bytes));
+        for dependency in module["dependencies"]
+            .as_array()
+            .expect("dependencies array")
+        {
+            let target = dependency.as_str().expect("dependency id");
+            assert!(target == "@myrid/runtime" || ids.contains(target));
+        }
+
+        let source = String::from_utf8(bytes).expect("valid UTF-8 JS");
+        let allocator = oxc_allocator::Allocator::default();
+        let parsed =
+            oxc_parser::Parser::new(&allocator, &source, oxc_span::SourceType::mjs()).parse();
+        assert!(parsed.diagnostics.is_empty() && !parsed.fatal_error);
+        let base_dir = full_path.parent().expect("module has parent dir");
+        for statement in &parsed.program.body {
+            let spec = match statement {
+                oxc_ast::ast::Statement::ImportDeclaration(node) => {
+                    Some(node.source.value.display().to_string())
+                }
+                oxc_ast::ast::Statement::ExportFromDeclaration(node) => {
+                    Some(node.source.value.display().to_string())
+                }
+                oxc_ast::ast::Statement::ExportAllDeclaration(node) => {
+                    Some(node.source.value.display().to_string())
+                }
+                _ => None,
+            };
+            if let Some(spec) = spec {
+                assert!(
+                    spec.starts_with("./") || spec.starts_with("../"),
+                    "expected relative browser import, got `{spec}`"
+                );
+                let resolved = base_dir
+                    .join(spec)
+                    .canonicalize()
+                    .expect("rewritten import target must exist on disk");
+                assert!(resolved.starts_with(dist.canonicalize().expect("canonical dist")));
+            }
+        }
+    }
+}
+
+#[test]
+fn compiles_multi_module_components_with_runtime_edge_and_no_auto_mount() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/components/Panel.tsx",
+        "\
+import type { MyridChildren } from '@myrid/runtime';
+export interface PanelProps { title: string; children?: MyridChildren; }
+export function Panel(props: PanelProps) {
+  return <section><h2>{props.title}</h2><div>{props.children}</div></section>;
+}
+",
+    );
+    project.write(
+        "src/components/Action.tsx",
+        "\
+export interface ActionProps { label: string; onClick?: () => void; }
+export default function Action(props: ActionProps) {
+  return <button onClick={props.onClick}>{props.label}</button>;
+}
+",
+    );
+    project.write(
+        "src/main.tsx",
+        "\
+import { Panel } from './components/Panel';
+import Action from './components/Action';
+export function App() {
+  return <Panel title=\"Demo\"><Action label=\"Run\" /></Panel>;
+}
+",
+    );
+
+    let report = build_project(&project.0).expect("build composed project");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let modules = manifest["modules"].as_array().expect("modules array");
+    assert_eq!(modules.len(), 3);
+    let runtime_name = manifest["runtime"]["file"]
+        .as_str()
+        .expect("runtime file")
+        .rsplit('/')
+        .next()
+        .expect("runtime basename");
+
+    for id in ["src/components/Panel.tsx", "src/components/Action.tsx"] {
+        let entry = modules
+            .iter()
+            .find(|module| module["id"] == id)
+            .expect("component module present");
+        assert_eq!(entry["dependencies"], serde_json::json!(["@myrid/runtime"]));
+        let code = fs::read_to_string(
+            project
+                .0
+                .join("dist")
+                .join(entry["file"].as_str().expect("component file")),
+        )
+        .expect("read component JS");
+        assert!(code.contains(runtime_name));
+        assert!(!code.contains("mountApp"));
+        assert!(!code.contains("export default __myridMountApp"));
+    }
+
+    let app_js = fs::read_to_string(&report.javascript).expect("read app JS");
+    assert!(app_js.contains("export { __myridMountApp as mountApp };"));
+    assert!(app_js.contains("export default __myridMountApp();"));
+    assert!(!app_js.contains("const __myridDocument = document;"));
+}
+
+#[test]
+fn rejects_missing_component_import_with_source_location() {
+    let project = TestDirectory::new();
+    project.write(
+            "src/main.tsx",
+            "import { Missing } from './components/Missing';\nexport function App() { return <Missing />; }\n",
+        );
+    let error = build_project(&project.0).expect_err("missing component import must fail");
+    assert!(
+        error
+            .to_string()
+            .starts_with(&format!("{}:1:", project.0.join("src/main.tsx").display()))
+    );
+    assert!(
+        error
+            .to_string()
+            .contains("cannot resolve module `./components/Missing`")
+    );
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}

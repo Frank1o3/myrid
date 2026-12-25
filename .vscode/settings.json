@@ -1,0 +1,30 @@
+{
+  // Keep shared source files consistent across platforms.
+  "files.eol": "\n",
+  "files.insertFinalNewline": true,
+  "files.trimTrailingWhitespace": true,
+
+  // Keep generated output and dependency trees out of normal navigation.
+  "files.exclude": {
+    "**/target": true,
+    "**/node_modules": true,
+    "**/dist": true
+  },
+  "search.exclude": {
+    "**/target": true,
+    "**/node_modules": true,
+    "**/dist": true,
+    "**/coverage": true
+  },
+
+  // Rust Analyzer provides Rust project analysis, diagnostics, and rustfmt integration.
+  "rust-analyzer.cargo.allTargets": true,
+  "rust-analyzer.procMacro.enable": true,
+  "rust-analyzer.check.command": "clippy",
+
+  // Use the TypeScript 7 native language service when its VS Code extension is installed.
+  "js/ts.experimental.useTsgo": true,
+
+  // Do not impose a formatter for TS/TSX until Myrid's formatting conventions are defined.
+  "editor.formatOnSave": false
+}

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Myrid browser smoke test</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <p id="result">Running browser smoke test…</p>
+    <script type="module">
+      const result = document.querySelector("#result");
+      try {
+        await import("../examples/hello/dist/assets/app.js");
+        const button = document.querySelector("button");
+        if (button === null) throw new Error("compiled button was not rendered");
+        button.click();
+        if (document.body.dataset.myridClicked !== "yes") {
+          throw new Error("compiled click handler did not run");
+        }
+        result.textContent = "PASS: rendered DOM and click handler work";
+      } catch (error) {
+        result.textContent = `FAIL: ${String(error)}`;
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,116 @@
+# Myrid architectural decisions
+
+Status labels:
+- **Settled**: the project direction has been agreed in principle.
+- **Provisional**: use this direction for the first implementation, but revisit with evidence.
+- **Open**: do not silently decide; evaluate and record the decision.
+
+## D-001: Standard TypeScript and TSX syntax
+
+**Status: Settled**
+
+Use `.ts` and `.tsx`. Retain the standard TypeScript JSX grammar. Myrid defines the JSX types, component semantics, compiler lowering, and runtime behavior. No React dependency or compatibility promise.
+
+## D-002: Rust compiler and JavaScript browser runtime
+
+**Status: Settled**
+
+Implement the compiler in Rust. Emit ordinary JavaScript ES modules, HTML, CSS, and a manifest. Keep the browser runtime small and first-party. Do not build a JavaScript VM or require WebAssembly for normal DOM work.
+
+## D-003: Compiler IR
+
+**Status: Settled**
+
+Use a documented intermediate representation between source analysis and output planning/code generation. IR is an internal compiler boundary, not a required browser bytecode format.
+
+## D-004: Fine-grained rendering
+
+**Status: Provisional**
+
+Prefer signals/reactive dependencies and targeted DOM updates over mandatory virtual-DOM reconciliation. Finalize exact APIs through a small tested example.
+
+## D-005: Static-first SPA deployment
+
+**Status: Settled**
+
+A production build is a static directory containing an HTML shell, hashed assets, independent modules/chunks, styles, and a manifest. Client-side navigation should not require a new HTML document for every route.
+
+## D-006: Module delivery modes
+
+**Status: Provisional**
+
+Plan for eager, progressive, and hybrid delivery. Begin with native ES modules, dynamic imports, and correct caching. Adaptive behavior must use measurable criteria and gracefully handle browsers without network-information APIs.
+
+## D-007: FastAPI is an optional first-class integration
+
+**Status: Settled**
+
+The frontend and compiler are backend-independent. The FastAPI integration is a separate Python package. It may serve the static output, but a CDN, Nginx, or another static host must also work.
+
+## D-008: First-party browser communication layer
+
+**Status: Settled**
+
+Provide small typed wrappers over native `fetch`, `WebSocket`, `EventSource`, and Streams APIs. Do not require Axios or another HTTP client as a default dependency.
+
+## D-009: Repository organization
+
+**Status: Settled**
+
+Use one Git repository. Use a Cargo workspace for Rust crates and a package-manager workspace for browser/Node packages when needed. Keep the Python FastAPI integration separately installable inside the same repository. Do not use Git submodules merely to organize internal directories.
+
+## D-010: License
+
+**Status: Provisional — confirm copyright holder before public release**
+
+The intended license is BSD 3-Clause (`BSD-3-Clause`). The root `LICENSE` and Cargo workspace metadata should use this identifier. Ensure third-party dependency licenses remain respected and publish notices where required.
+
+## D-011: TypeScript type-checking
+
+**Status: Provisional**
+
+Do not implement the complete TypeScript type system in Rust. Use TypeScript tooling for type-checking and evaluate Rust tooling for parsing/transforming TSX. Keep editor language-service version and build-time type-checker choices explicit.
+
+## D-012: Obfuscation
+
+**Status: Settled**
+
+Obfuscation is optional and separate from semantic optimization and minification. It must never be marketed as a way to hide secrets or guarantee source-code confidentiality.
+
+## D-013: Formatter, linter, and language server
+
+**Status: Provisional**
+
+Reuse VS Code's TypeScript support initially. Add Myrid-specific VS Code features and an LSP only when custom diagnostics or syntax semantics require them. Build a Rust formatter/linter when the framework has stable conventions worth enforcing.
+
+## D-014: Initial TSX parser and code generation
+
+**Status: Provisional — Milestone 1**
+
+Use Oxc 0.164.0 for TSX parsing and JavaScript expression printing in the first compiler slice.
+Myrid validates the supported component subset and lowers JSX directly to DOM operations; it does
+not use Oxc's React-oriented JSX transform or generate React runtime calls. Keep TypeScript type
+checking as a separate invocation of TypeScript tooling.
+
+The Oxc Rust crates are MIT licensed and support TSX parsing. This release requires Rust 1.98, so
+the workspace declares `rust-version = "1.98"` instead of leaving that dependency requirement
+implicit. The parser and code generator are compiled into the Rust CLI; they add no browser runtime
+dependency. Revisit the version and MSRV together if a later Oxc release or a different parser
+changes compatibility or maintenance trade-offs.
+
+Use Serde 1.0 with TOML 1.2.3 to deserialize the small local project configuration into a typed
+structure. The standard library has no TOML parser. Both crates are MIT / Apache-2.0 licensed and
+remain build-time dependencies; they are not included in generated browser assets. Oxc's related
+Rust crates are MIT licensed and increase compiler build work, but likewise add no browser runtime
+weight.
+
+## Open questions to resolve with working examples
+
+1. Exact public component and reactive-state APIs.
+2. Broader JSX transform strategy and TSX subset beyond the Milestone 1 proof.
+3. Whether to keep Oxc as the long-term parser/code-generation dependency as its API evolves.
+4. CSS scoping and utility-class strategy.
+5. Route declaration and chunk-boundary controls.
+6. Source-map format and generated-code inspection experience.
+7. Supported browser baseline and required fallback behavior.
+8. Whether SSR/static pre-rendering is worth adding after the client-side architecture is proven.

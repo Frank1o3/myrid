@@ -1,0 +1,59 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# JavaScript / TypeScript package managers and build output
+node_modules/
+**/node_modules/
+/dist/
+**/dist/
+/build/
+**/build/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+
+# Tool caches
+.myrid/cache/
+.myrid/tmp/
+.vite/
+.turbo/
+.eslintcache
+.stylelintcache
+
+# Python integration and tests
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs and temporary files
+*.log
+npm-debug.log*
+pnpm-debug.log*
+yarn-debug.log*
+*.tmp
+*.swp
+*.swo
+
+# Operating systems and IDEs
+.DS_Store
+Thumbs.db
+.idea/
+.history/
+
+# Local VS Code state; keep shared .vscode settings/tasks/extensions in Git
+.vscode/*.log
+.vscode/.ropeproject/

@@ -8,6 +8,9 @@ use std::{
 
 const RUNTIME_SOURCE: &str = include_str!("../../../../packages/myrid-runtime/src/index.js");
 const RUNTIME_TYPES: &str = include_str!("../../../../packages/myrid-runtime/types/index.d.ts");
+const RUNTIME_JSX_TYPES: &str = include_str!("../../../../packages/myrid-runtime/types/jsx.d.ts");
+const RUNTIME_ASSET_TYPES: &str =
+    include_str!("../../../../packages/myrid-runtime/types/assets.d.ts");
 const LICENSE: &str = include_str!("../../../../LICENSE");
 
 pub(crate) fn init(project_name: Option<&OsStr>) -> Result<PathBuf, String> {
@@ -236,6 +239,14 @@ export {};
         (
             PathBuf::from("vendor/myrid-runtime/types/index.d.ts"),
             RUNTIME_TYPES.to_owned(),
+        ),
+        (
+            PathBuf::from("vendor/myrid-runtime/types/jsx.d.ts"),
+            RUNTIME_JSX_TYPES.to_owned(),
+        ),
+        (
+            PathBuf::from("vendor/myrid-runtime/types/assets.d.ts"),
+            RUNTIME_ASSET_TYPES.to_owned(),
         ),
         (
             PathBuf::from("vendor/myrid-runtime/LICENSE"),

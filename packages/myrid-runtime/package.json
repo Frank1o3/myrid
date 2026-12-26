@@ -11,8 +11,8 @@
     }
   },
   "files": [
-    "src/index.js",
-    "types/index.d.ts"
+    "src/*.js",
+    "types/*.d.ts"
   ],
   "scripts": {
     "test": "node --test test/*.test.mjs",

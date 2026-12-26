@@ -11,7 +11,7 @@
     }
   },
   "files": [
-    "src/index.js",
+    "src/*.js",
     "types/index.d.ts"
   ],
   "scripts": {

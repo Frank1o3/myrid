@@ -1,3 +1,6 @@
+/// <reference path="./jsx.d.ts" />
+/// <reference path="./assets.d.ts" />
+
 /** A callback run before an effect reruns and when it is disposed. */
 export type Cleanup = () => void;
 

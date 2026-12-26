@@ -162,8 +162,9 @@ ownership and cleanup are prerequisites for safely adding independently loaded f
 **Status: Provisional — Milestone 4 foundation**
 
 Represent each reachable local `.ts` or `.tsx` file as a graph module. Static imports and
-re-exports create edges; `@myrid/runtime` is a separate first-party graph dependency. Resolve only
-relative project paths plus the runtime specifier. Extensionless resolution checks `.ts`, `.tsx`,
+re-exports create edges; `@myrid/runtime` is a separate first-party graph dependency. Milestone 8
+adds the separately emitted `@myrid/router` package as the second explicitly supported first-party
+specifier (D-022). Resolve only relative project paths plus those named specifiers. Extensionless resolution checks `.ts`, `.tsx`,
 `index.ts`, then `index.tsx`; trailing-slash specifiers check only index files; explicit `.js` and
 `.jsx` map to TypeScript source equivalents. Canonical paths must remain inside the project root.
 Do not add npm package resolution in this milestone. Value-position imports of type-only symbols
@@ -215,8 +216,8 @@ value imports are never pruned as unused type imports and all TypeScript annotat
   compiler-generated `@myrid/runtime` dependency edge. Only the primary `app` entry emits
   `mountApp(target)` and `export default mountApp()` (so `export default` is reserved in the
   primary entry).
-- **Deferred**: Named slots, JSX fragments, multi-root components, keyed list reconciliation, and
-  SPA routing remain separate future milestones.
+- **Deferred**: Named slots, JSX fragments, multi-root components, and keyed list reconciliation
+  remain future work. SPA routing is defined separately in D-022.
 
 ## D-020: Codebase size governance and AI navigation protocol
 
@@ -258,6 +259,29 @@ must stay inside the project root after canonicalization, and are copied under c
 data and HTTP(S) URLs remain unchanged. Schema version 2 adds entrypoint stylesheet lists and
 stylesheet/media records; manifest consumers must check the version before reading the new fields.
 Development mode prints readable CSS, while production mode minifies before hashing.
+
+## D-022: First-party SPA router and constrained static fallback
+
+**Status: Settled — Milestone 8**
+
+Keep routing in the separately maintained browser package `@myrid/router`. Add one explicit
+compiler-resolved graph node and one content-hashed ESM asset when an application imports it; the
+router depends on the existing `@myrid/runtime` asset. This is not general npm package resolution,
+and route modules remain statically imported in this milestone.
+
+Routes use root-relative static or `:parameter` patterns with exact segment counts. More literal
+segments take precedence; overlapping equal-precedence patterns are rejected. `RouterView` owns
+only the active route subtree and stages a route in a fresh owner before committing history and
+DOM replacement. A failed render disposes staged work and preserves the current view. Native
+anchors, `pushState`, `replaceState`, and `popstate` provide navigation; the application shell
+remains mounted. No manifest schema change is needed because the router uses an ordinary module
+record and dependency edge.
+
+Static deployment examples must reserve asset, API, and WebSocket namespaces before the document
+fallback. Only GET/HEAD document requests that accept HTML may receive `index.html`; missing assets
+must remain 404 responses. Revalidate the shell and manifest, allow immutable caching for hashed
+assets, and do not mark unhashed files immutable. The FastAPI code is a deployment example, not an
+official integration package.
 
 ## Open questions to resolve with working examples
 

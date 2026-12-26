@@ -9,7 +9,8 @@ use crate::{
     config::discover_project,
     css,
     graph::{
-        DependencyEdge, DependencyKind, ProjectGraph, RUNTIME_MODULE_ID, SourceModule, build_graph,
+        DependencyEdge, DependencyKind, ProjectGraph, ROUTER_MODULE_ID, RUNTIME_MODULE_ID,
+        SourceModule, build_graph,
     },
     hash::{hex_encode, sha256},
     module::{compile_typescript_module, rewrite_import_specifiers},
@@ -123,6 +124,9 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
                 .get(id)
                 .and_then(|stylesheet| stylesheet.mapping_module.clone())
                 .expect("CSS Module source produces a mapping module")
+        } else if module.is_router_module {
+            let resolved = placeholder_imports(&module.dependencies);
+            rewrite_import_specifiers(&module.path, &module.source, &resolved)?
         } else {
             let resolved = placeholder_imports(&module.dependencies);
             let is_app_tsx = graph.entrypoints.get("app") == Some(id)
@@ -445,6 +449,9 @@ fn collect_entrypoint_stylesheets(graph: &ProjectGraph, entry_id: &str) -> Vec<S
 fn module_asset_path(id: &str, hash: &str, graph: &ProjectGraph) -> PathBuf {
     if id == RUNTIME_MODULE_ID {
         return PathBuf::from(format!("assets/runtime.{hash}.js"));
+    }
+    if id == ROUTER_MODULE_ID {
+        return PathBuf::from(format!("assets/router.{hash}.js"));
     }
     if graph
         .entrypoints
@@ -780,7 +787,7 @@ fn encode_url_component(value: &str) -> String {
 fn index_html(entry_asset: &str, stylesheets: &[String]) -> String {
     let stylesheet_links = stylesheets
         .iter()
-        .map(|asset| format!(" <link rel=\"stylesheet\" href=\"./{asset}\">\n"))
+        .map(|asset| format!(" <link rel=\"stylesheet\" href=\"/{asset}\">\n"))
         .collect::<String>();
     format!(
         "<!doctype html>\n\
@@ -793,7 +800,7 @@ fn index_html(entry_asset: &str, stylesheets: &[String]) -> String {
          </head>\n\
          <body>\n\
          \u{20}<div id=\"app\"></div>\n\
-         \u{20}<script type=\"module\" src=\"./{entry_asset}\"></script>\n\
+         \u{20}<script type=\"module\" src=\"/{entry_asset}\"></script>\n\
          </body>\n\
          </html>\n"
     )

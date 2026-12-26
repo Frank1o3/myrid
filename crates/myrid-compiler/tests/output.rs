@@ -79,6 +79,8 @@ fn writes_hashed_modules_html_and_versioned_manifest() {
                 .to_string()
         )
     );
+    assert!(html.contains("src=\"/assets/app."));
+    assert!(!html.contains("src=\"./assets/app."));
     assert!(javascript.contains("__myridDocument.createElement(\"main\")"));
     assert!(report.runtime.is_some());
     assert!(manifest["runtime"]["file"].as_str().is_some());

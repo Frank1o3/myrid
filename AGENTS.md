@@ -38,6 +38,8 @@ framework:
   claim React compatibility.
 - Rust compiler in a Cargo workspace; small first-party ES-module browser runtime with native APIs
   and fine-grained reactivity (no mandatory virtual DOM).
+- First-party browser runtime and router packages, resolved explicitly by the compiler without
+  general npm package resolution.
 - Static-first SPA output with native ES modules, content-hashed assets, and a versioned manifest.
 - Backend-independent core with an optional, separately installable FastAPI integration.
 

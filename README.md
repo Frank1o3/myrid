@@ -72,10 +72,9 @@ cargo run -p myrid-cli -- build examples/hello
 
 For a browser smoke check, build the example, serve the repository root with
 `python3 -m http.server 8765`, and open `http://127.0.0.1:8765/tests/browser-smoke.html`. The page
-checks the runtime primitives, loads generated global and module styles, checks isolated same-name
-CSS Module classes and computed styles, then verifies that clicks update one existing text node
-without replacing its parent or registering duplicate handlers. It also checks listener cleanup,
-repeated disposal, DOM removal, and remounting.
+checks runtime primitives, generated global and module styles, route matching and navigation,
+route-owner cleanup, back/forward, eligible and ineligible links, component composition, reactive
+updates, repeated disposal, DOM removal, and remounting.
 
 The example project uses this `myrid.toml` configuration:
 
@@ -104,6 +103,7 @@ examples/hello/dist/
 └── assets/
     ├── app.<sha256>.js
     ├── runtime.<sha256>.js
+    ├── router.<sha256>.js   # emitted when @myrid/router is imported
     ├── styles/             # one content-hashed CSS file per imported stylesheet
     ├── media/              # content-hashed files referenced by CSS url()
     └── modules/            # one hashed JS file for each local dependency
@@ -164,8 +164,8 @@ The manifest schema change from version 1 to version 2 adds entrypoint styleshee
 stylesheet/media records; consumers that require schema 1 should update before using this build.
 
 Module IDs are normalized project-relative source paths. Dependency lists use those IDs, with
-`@myrid/runtime` identifying the separate runtime asset. Type-only imports are checked for valid
-local paths but do not add runtime graph edges or generated modules.
+`@myrid/runtime` and `@myrid/router` identifying separate first-party assets. Type-only imports are
+checked for valid local paths but do not add runtime graph edges or generated modules.
 
 The current TSX compiler lowers JSX across all reachable `.tsx` modules (both the primary `app`
 entry and reusable component modules). It supports ordinary TypeScript/TSX function components
@@ -189,20 +189,21 @@ Fragments (`<>...</>`), spread attributes/children, namespaced tags/attributes, 
 props/attributes, passing both a `children` attribute and JSX children, literal non-function event
 handlers, unsupported `on*` events, and `export default` in the primary `app` entry (reserved for the
 mounted handle) are rejected with source-located diagnostics. Reusable component modules never
-auto-mount when imported. Dynamic imports and imports from packages other than `@myrid/runtime`
-remain unsupported. Type checking remains separate from the Rust compiler. The first-party runtime
-uses strict JSDoc checking, and the example (including its reusable components) can be checked with
-the workspace scripts:
+auto-mount when imported. Dynamic imports and imports from packages other than
+`@myrid/runtime` and `@myrid/router` remain unsupported. Type checking remains separate from the
+Rust compiler. The first-party runtime and router use strict JSDoc checking, and the example
+(including its reusable components) can be checked with the workspace scripts:
 
 ```sh
 npm ci
 npm run typecheck:runtime
+npm run typecheck:router
 npm run typecheck:example
 ```
 
-The runtime package is `packages/myrid-runtime`. The compiler resolves the supported package
-specifier to the separate first-party runtime asset; this is explicit single-package resolution,
-not general package resolution. Relative imports accept `.ts`, `.tsx`, extensionless `.ts` then
+The runtime and router packages are `packages/myrid-runtime` and `packages/myrid-router`. The
+compiler resolves their specifiers to separate first-party assets; this is explicit package
+resolution, not general package resolution. Relative imports accept `.ts`, `.tsx`, extensionless `.ts` then
 `.tsx`, and `index.ts` then `index.tsx` (trailing-slash specifiers such as `./dir/` probe only
 `index.ts` then `index.tsx`). `.js` specifiers map to `.ts` then `.tsx`; `.jsx` maps to `.tsx`.
 Imports that resolve outside the configured project root are rejected, including symlinks
@@ -225,7 +226,22 @@ mount/unmount/remount, and error cleanup:
 
 ```sh
 npm run test:runtime
+npm run test:router
 ```
+
+## SPA routing and deployment
+
+Import `createRouter`, `RouterView`, and `Link` from `@myrid/router`. The router supports static
+and `:parameter` paths, static-route precedence, a configurable base path, query/hash access,
+not-found components, native history navigation, and route-local owner disposal while preserving
+the application shell. Route definitions and lifecycle behavior are documented in
+[`docs/ROUTING.md`](docs/ROUTING.md).
+
+Static hosts must return `index.html` for eligible application document requests while returning
+real 404 responses for missing assets. The Nginx configuration and FastAPI static-host example
+live in `examples/deploy/`; see [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) for cache rules and
+commands. The FastAPI example is a small deployment reference, not a separately packaged
+integration.
 
 The Rust workspace uses edition 2024 and declares Rust 1.100.1 as its minimum version. Oxc 0.164
 parses TypeScript and standard TSX and strips TypeScript type syntax; Myrid lowers JSX across all

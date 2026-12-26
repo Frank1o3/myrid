@@ -15,8 +15,13 @@ packages/
     src/index.js        # Implementation (strict JSDoc checked via TypeScript)
     types/index.d.ts    # Public TypeScript declarations
     test/               # Node unit tests for runtime behavior
+  myrid-router/         # Native History API router (`@myrid/router`)
+    src/index.js        # Matching, navigation, links, and owner-backed route outlets
+    types/index.d.ts    # Public TypeScript declarations
+    test/               # Node route matching tests
 examples/
   hello/                # Reference app demonstrating multi-module components and build output
+  deploy/               # Nginx and FastAPI hosting examples with response tests
 scripts/
   check-file-sizes.mjs  # Repository-wide line-count auditor (zero extra deps)
   file-size-policy.json # Centralized size policy, precedence, exclusions, and exceptions
@@ -54,6 +59,8 @@ docs/
 ## TypeScript and JavaScript packages
 
 - Browser-facing packages live under `packages/` and must stay free of Node.js APIs.
+- The compiler resolves `@myrid/runtime` and `@myrid/router` as explicit first-party package
+  boundaries; this does not enable general npm package resolution.
 - Keep implementation in `src/` and public type declarations in `types/` (`types/*.d.ts`).
 - Do not let a single `index.js` grow into a catch-all as future subsystems arrive (such as styling
   or routing). Split into cohesive files (for example `reactivity.js`, `ownership.js`, `dom.js`)

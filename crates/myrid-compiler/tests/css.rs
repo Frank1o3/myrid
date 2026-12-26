@@ -162,6 +162,7 @@ fn compiles_global_css_modules_imports_and_hashed_media_assets() {
     assert!(!app_js.contains("./global.css"));
     let html = fs::read_to_string(report.html).expect("read generated HTML");
     assert!(html.find("rel=\"stylesheet\"").unwrap() < html.find("type=\"module\"").unwrap());
+    assert!(html.contains("href=\"/assets/styles/"));
 }
 
 #[test]

@@ -114,12 +114,23 @@ new `myrid build` invocation.
 
 ## Milestone 8 — SPA routing and static deployment
 
-- Add client-side route matching and navigation.
-- Define loading, error, and not-found behavior.
-- Document static-host fallback rules (missing assets return real 404s) and add an example static
-  deployment configuration.
+- [x] Add the separately maintained `@myrid/router` browser package and explicit compiler graph
+  integration with one content-hashed router asset per build.
+- [x] Support static and dynamic path matching, precedence, base paths, query/hash data,
+  not-found components, programmatic navigation, native anchors, and browser back/forward.
+- [x] Preserve the application shell and dispose route-local owners on successful transitions;
+  clean failed route setup without replacing active DOM or history.
+- [x] Add real-browser checks for navigation, link eligibility, route state cleanup, shell
+  persistence, and route render errors.
+- [x] Add scoped Nginx and FastAPI static deployment examples that preserve real asset 404s and
+  isolate `/api` and `/ws` paths.
+- [x] Document route matching, history, lifecycle/error semantics, deployment fallback, and cache
+  behavior without changing manifest schema version 2.
 
-**Exit criteria:** direct navigation to application routes works with a proper host fallback; missing assets still return 404.
+**Status:** Implemented. Direct navigation and refresh are covered by the FastAPI response tests
+and Firefox smoke test; deployment examples use the documented `/assets`, `/api`, and `/ws`
+boundaries. Asynchronous route loading and a loading UI are deferred because route components are
+synchronous and statically imported.
 
 ## Milestone 9 — Adaptive module delivery
 

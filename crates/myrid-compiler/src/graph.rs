@@ -13,6 +13,7 @@ use oxc_span::{SourceType, Span};
 use crate::{MyridError, config::DiscoveredProject, error::source_location};
 
 pub(crate) const RUNTIME_MODULE_ID: &str = "@myrid/runtime";
+pub(crate) const ROUTER_MODULE_ID: &str = "@myrid/router";
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectGraph {
@@ -30,6 +31,7 @@ pub(crate) struct SourceModule {
     pub(crate) dependencies: Vec<DependencyEdge>,
     pub(crate) has_jsx: bool,
     pub(crate) is_css_module: bool,
+    pub(crate) is_router_module: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -100,6 +102,7 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
             dependencies: Vec::new(),
             has_jsx,
             is_css_module: false,
+            is_router_module: false,
         },
     );
 
@@ -115,7 +118,9 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
                     &reference.span,
                     source,
                 )?;
-            } else if reference.specifier != RUNTIME_MODULE_ID {
+            } else if reference.specifier != RUNTIME_MODULE_ID
+                && reference.specifier != ROUTER_MODULE_ID
+            {
                 resolve_local_import(
                     &graph.root,
                     path,
@@ -130,6 +135,10 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
         let (target, kind) = match reference.kind {
             DependencyKind::Module if reference.specifier == RUNTIME_MODULE_ID => {
                 (RUNTIME_MODULE_ID.to_owned(), DependencyKind::Module)
+            }
+            DependencyKind::Module if reference.specifier == ROUTER_MODULE_ID => {
+                visit_router_module(graph);
+                (ROUTER_MODULE_ID.to_owned(), DependencyKind::Module)
             }
             DependencyKind::Module => {
                 let resolved = resolve_local_import(
@@ -166,6 +175,7 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
                             dependencies: Vec::new(),
                             has_jsx: false,
                             is_css_module: true,
+                            is_router_module: false,
                         });
                 }
                 (target, reference.kind)
@@ -198,6 +208,26 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
         .expect("the source module was inserted before following its imports")
         .dependencies = dependencies;
     Ok(id)
+}
+
+fn visit_router_module(graph: &mut ProjectGraph) {
+    graph
+        .modules
+        .entry(ROUTER_MODULE_ID.to_owned())
+        .or_insert_with(|| SourceModule {
+            path: PathBuf::from(ROUTER_MODULE_ID),
+            source: include_str!("../../../packages/myrid-router/src/index.js").to_owned(),
+            dependencies: vec![DependencyEdge {
+                specifier: RUNTIME_MODULE_ID.to_owned(),
+                target: RUNTIME_MODULE_ID.to_owned(),
+                is_reexport: false,
+                is_compiler_generated: false,
+                kind: DependencyKind::Module,
+            }],
+            has_jsx: false,
+            is_css_module: false,
+            is_router_module: true,
+        });
 }
 
 fn parse_import_references(
@@ -591,7 +621,7 @@ fn resolve_local_import(
             source,
             span.start as usize,
             format!(
-                "unsupported module specifier `{specifier}`; use a relative import or `{RUNTIME_MODULE_ID}`"
+                "unsupported module specifier `{specifier}`; use a relative import, `{RUNTIME_MODULE_ID}`, or `{ROUTER_MODULE_ID}`"
             ),
         ));
     }

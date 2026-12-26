@@ -181,9 +181,12 @@
         }
         const appModule = await import(new URL(manifest.entrypoints.app.file, buildRoot));
         const mountedApp = appModule.default;
+        assert(appModule.router.navigate("/"), "programmatic navigation to the root route failed");
+        const appShell = document.querySelector("main.page");
         const countElement = document.querySelector("#count");
         const button = document.querySelector("#increment");
         const card = document.querySelector("section");
+        assert(appShell instanceof HTMLElement, "compiled application shell was not rendered");
         assert(countElement !== null, "compiled count element was not rendered");
         assert(button instanceof HTMLButtonElement, "compiled increment button was not rendered");
         assert(card instanceof HTMLElement, "compiled CSS Module card was not rendered");
@@ -216,6 +219,107 @@
         button.click();
         assert(dynamicText.data === "2", "click registered a duplicate event listener");
 
+        assert(appModule.router.navigate("/users/42?tab=profile#bio"), "dynamic route navigation failed");
+        const userButton = document.querySelector("#route-increment");
+        assert(document.querySelector("main.page") === appShell, "route navigation replaced the application shell");
+        assert(document.querySelector(".user-page h2")?.textContent === "User 42", "route parameter was not rendered");
+        assert(document.querySelector("#route-query")?.textContent === "Tab: profile", "route query was not rendered");
+        assert(document.querySelector("#route-hash")?.textContent === "Hash: #bio", "route hash was not rendered");
+        assert(userButton instanceof HTMLButtonElement, "route-local button was not rendered");
+        userButton.click();
+        const routeLocalCount = document.querySelector("#route-local-count");
+        assert(routeLocalCount?.textContent === "1", "route-local state did not update");
+        const cleanupBeforeLeave = appModule.getRouteCleanupCount();
+        assert(appModule.router.navigate("/"), "navigation back to the home route failed");
+        assert(document.querySelector("main.page") === appShell, "home navigation replaced the application shell");
+        assert(!userButton.isConnected, "old route DOM remained after navigation");
+        assert(appModule.getRouteCleanupCount() === cleanupBeforeLeave + 1, "route owner cleanup did not run on navigation");
+        userButton.click();
+        assert(routeLocalCount.textContent === "1", "disposed route listener still updated route-local state");
+        assert(document.querySelector("#count")?.textContent === "Count: 2", "shared application state was lost across routes");
+
+        const retainedHome = document.querySelector("#count");
+        const failedNavigation = appModule.router.navigate("/broken");
+        assert(!failedNavigation, "rendering failure reported successful navigation");
+        assert(appModule.router.current().path === "/", "failed navigation changed the current route");
+        assert(document.querySelector("#count") === retainedHome, "failed navigation replaced the existing route DOM");
+        assert(appModule.getRouterError().includes("example route render failed"), "route render error was not reported");
+        assert(appModule.getRouteCleanupCount() === cleanupBeforeLeave + 2, "failed route preparation was not disposed");
+        assert(!appModule.router.navigate("/connected-node"), "connected route node reported a successful navigation");
+        assert(appModule.router.current().path === "/", "connected route node changed the current path");
+        assert(document.querySelector("#count") === retainedHome, "connected route node disturbed active DOM");
+
+        assert(appModule.router.navigate("/unknown-page"), "not-found navigation failed");
+        assert(document.querySelector("#route-not-found")?.textContent === "No Myrid route for /unknown-page",
+          "custom not-found component did not render");
+        assert(appModule.router.navigate("/"), "return from not-found route failed");
+        const userLink = document.querySelector("#route-user-link");
+        assert(userLink instanceof HTMLAnchorElement && userLink.href.endsWith("/users/42?tab=profile#bio"),
+          "router link did not expose a real resolved href");
+        const dispatchUnintercepted = (element, event, message) => {
+          let intercepted = false;
+          const observer = (clickEvent) => {
+            intercepted = clickEvent.defaultPrevented;
+            clickEvent.preventDefault();
+          };
+          document.addEventListener("click", observer, { once: true });
+          element.dispatchEvent(event);
+          assert(!intercepted, message);
+        };
+        const linkClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+        userLink.dispatchEvent(linkClick);
+        assert(linkClick.defaultPrevented, "eligible same-origin link was not intercepted");
+        assert(appModule.router.current().params.id === "42", "link navigation did not match its dynamic parameter");
+
+        const backPromise = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        window.history.back();
+        await backPromise;
+        assert(appModule.router.current().path === "/", "browser back did not restore the previous route");
+        const forwardPromise = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        window.history.forward();
+        await forwardPromise;
+        assert(appModule.router.current().params.id === "42", "browser forward did not restore the dynamic route");
+
+        const currentPath = appModule.router.current().path;
+        const modifiedClick = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+          ctrlKey: true,
+        });
+        dispatchUnintercepted(userLink, modifiedClick, "modified click was intercepted");
+        const secondaryClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 1 });
+        dispatchUnintercepted(userLink, secondaryClick, "non-primary click was intercepted");
+        const targetLink = document.createElement("a");
+        targetLink.href = appModule.router.href("/");
+        targetLink.target = "_blank";
+        appShell.append(targetLink);
+        const targetClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+        dispatchUnintercepted(targetLink, targetClick, "explicit target link was intercepted");
+        targetLink.remove();
+        const downloadLink = document.createElement("a");
+        downloadLink.href = appModule.router.href("/");
+        downloadLink.download = "home.html";
+        appShell.append(downloadLink);
+        const downloadClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+        dispatchUnintercepted(downloadLink, downloadClick, "download link was intercepted");
+        downloadLink.remove();
+        const externalRelLink = document.createElement("a");
+        externalRelLink.href = appModule.router.href("/");
+        externalRelLink.rel = "external";
+        appShell.append(externalRelLink);
+        const externalRelClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+        dispatchUnintercepted(externalRelLink, externalRelClick, "rel=external link was intercepted");
+        externalRelLink.remove();
+        const externalLink = document.createElement("a");
+        externalLink.href = "https://example.invalid/";
+        appShell.append(externalLink);
+        const externalClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+        dispatchUnintercepted(externalLink, externalClick, "external link was intercepted");
+        externalLink.remove();
+        assert(appModule.router.current().path === currentPath, "ineligible link changed the current route");
+
+        assert(appModule.router.navigate("/"), "navigation to home before remount failed");
         const appRoot = document.querySelector("#app");
         const replacementApp = appModule.mountApp(appRoot);
         assert(!dynamicText.isConnected, "replacing a mount did not remove the previous app DOM");
@@ -456,7 +560,7 @@
         assert(arraySlotClicks === 1 && arraySlotCleanups === 1, "array child owner was not disposed");
         arrayHandle.dispose();
 
-        result.textContent = "PASS: ownership, cleanup, CSS Modules, global CSS, composition, mount/unmount, and reactive DOM";
+        result.textContent = "PASS: ownership, route matching/navigation, route cleanup, static styles, composition, mount/unmount, and reactive DOM";
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;
         console.error(error);

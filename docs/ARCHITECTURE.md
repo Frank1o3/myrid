@@ -1,6 +1,7 @@
-# Myrid architecture (proposed)
+# Myrid architecture
 
-This document records the intended architecture. It is not a claim that these systems have already been implemented.
+This document records the intended boundaries and implemented vertical slices. Later roadmap
+milestones remain plans unless marked implemented.
 
 ## 1. Product shape
 
@@ -67,7 +68,10 @@ The compiler must preserve observable program behavior. It must not promise to e
 
 ## 4. Browser runtime
 
-The browser runtime should be small, first-party JavaScript/TypeScript and use native browser APIs. Its intended responsibilities are reactive primitives, dependency tracking, DOM insertion/update/removal, event binding, lifecycle/cleanup, route transitions, module loading coordination, and error reporting.
+The browser runtime should be small, first-party JavaScript/TypeScript and use native browser APIs.
+Its responsibilities include reactive primitives, dependency tracking, DOM insertion/update/removal,
+event binding, and lifecycle cleanup. Routing is kept in the separate `@myrid/router` package,
+which builds on runtime owner scopes.
 
 The initial rendering strategy is fine-grained reactivity and targeted DOM operations, not mandatory virtual-DOM tree reconciliation. Static DOM should be created efficiently and reused. Dynamic expressions should update only the affected nodes where practical.
 
@@ -124,6 +128,13 @@ automatically gain a compiler-generated `@myrid/runtime` dependency edge. Only t
 entry exports `mountApp(target)` and auto-mounts on `#app`; reusable component modules never
 auto-mount when imported.
 
+`packages/myrid-router` provides `@myrid/router`, which the compiler resolves as a second explicit
+first-party package. A router import produces one graph node and one hashed `assets/router.*.js`
+asset per build, with a normal dependency on the runtime asset. The package uses native History API
+and URL primitives, keeps `RouterView`'s host mounted, and gives the active route subtree an
+independent runtime owner. This does not implement npm package resolution, a virtual DOM, or
+dynamic route chunks.
+
 Never require Node.js APIs in browser runtime packages.
 
 ## 5. Static SPA output and module delivery
@@ -136,6 +147,7 @@ dist/
 ├── manifest.json
 └── assets/
     ├── runtime.<sha256>.js
+    ├── router.<sha256>.js      # when @myrid/router is imported
     ├── app.<sha256>.js
     ├── entries/
     │   └── admin.<sha256>.js
@@ -163,8 +175,8 @@ The version 2 manifest adds stylesheet delivery information to the source module
 | `runtime` | `{ file, sha256 }` for the independent first-party runtime, or `null`. |
 | `analysis` | `unused_modules`, `duplicate_dependencies`, and `circular_dependencies`. |
 
-Source IDs are normalized paths relative to the project root. The runtime dependency uses the ID
-`@myrid/runtime`. The build leaves unrelated files in the output directory, including old assets
+Source IDs are normalized paths relative to the project root. The runtime and router dependencies
+use the IDs `@myrid/runtime` and `@myrid/router`. The build leaves unrelated files in the output directory, including old assets
 from a prior layout; a clean deployment should publish only current manifest assets or build into a
 fresh output directory.
 
@@ -172,7 +184,8 @@ The resolver supports explicit `.ts` and `.tsx` paths, extensionless `.ts` then 
 resolution in the order `index.ts` then `index.tsx`. Trailing-slash specifiers (such as `./dir/`)
 resolve only to index files and never fall back to a sibling file. Explicit `.js` specifiers
 resolve to `.ts` then `.tsx` source files, and `.jsx` specifiers resolve to `.tsx`. Only relative
-project imports and `@myrid/runtime` are supported. Imports that leave the configured project root,
+project imports and the explicit first-party specifiers `@myrid/runtime` and `@myrid/router` are
+supported. Imports that leave the configured project root,
 including through a symlink, fail with a source-located diagnostic. Package resolution and dynamic
 imports are not implemented. Type-only imports are stripped by Oxc and do not become browser graph
 edges, but local type-only paths are still checked against the project root. Imports of type-only
@@ -227,7 +240,22 @@ not prerequisites for this compiler milestone.
 The development experience should eventually explain where a style came from, which selector or
 utility contributed it, and which compiled stylesheet contains it.
 
-## 7. Browser communication
+## 7. SPA routing
+
+`@myrid/router` is a separate ESM package over native `history`, `location`, `URL`, and
+`URLSearchParams`. It supports root, static, and `:parameter` paths with exact segment matching;
+more literal segments take precedence and ambiguous equal-precedence overlaps fail during router
+construction. `RouterView` stages a route component inside a new runtime owner, updates browser
+history only after successful setup, swaps only the route subtree, and disposes the prior route
+owner. The application shell and its shared state stay mounted.
+
+Route errors go to the configured `onError` callback. Failed setup cleans staged ownership and
+preserves the old view; a failed back/forward render restores the old URL. Unknown routes render
+the configured not-found component or an accessible default message. Components are synchronous
+and statically imported, so this milestone has no loading UI, nested layouts, guards, or route
+chunks. See [`ROUTING.md`](ROUTING.md) for the browser API and edge behavior.
+
+## 8. Browser communication
 
 Provide first-party, typed abstractions over native browser APIs:
 
@@ -240,9 +268,11 @@ The communication layer should eventually support typed request/response contrac
 
 Do not add Axios by default. Avoid building a custom HTTP protocol or reimplementing the browser networking stack.
 
-## 8. Backend and FastAPI integration
+## 9. Backend and FastAPI integration
 
-The compiler and browser runtime must not depend on FastAPI. The planned FastAPI integration is a separately installable Python package that can:
+The compiler and browser runtime must not depend on FastAPI. A lightweight static-hosting example
+currently lives in `examples/deploy/fastapi_app.py`; it is not a separately installable integration
+package. A future FastAPI integration may:
 
 - Mount or serve the compiled static output.
 - Provide an explicit SPA fallback for application-navigation routes.
@@ -250,11 +280,13 @@ The compiler and browser runtime must not depend on FastAPI. The planned FastAPI
 - Optionally consume FastAPI's OpenAPI schema to generate typed frontend API declarations.
 - Provide development-mode integration where appropriate.
 
-A deployment should be equally possible behind a CDN, Nginx, object storage/static hosting, or another backend. The FastAPI integration is a convenience and a typed integration surface, not a requirement.
+A deployment should be equally possible behind a CDN, Nginx, object storage/static hosting, or
+another backend. The FastAPI integration is a convenience and a typed integration surface, not a
+requirement. `examples/deploy/nginx.conf` shows the corresponding static-host rules.
 
 Suggested route partition for examples: `/assets/*` for static assets, `/api/*` for HTTP APIs, `/ws/*` for WebSockets, and other known application-navigation paths for the SPA shell. This is a convention for examples, not a hard-coded rule imposed on all deployments.
 
-## 9. Developer tools
+## 10. Developer tools
 
 Planned tools include:
 
@@ -271,7 +303,7 @@ Planned tools include:
 
 Use TypeScript/TSX language support already provided by VS Code and TypeScript. Add Myrid-specific editor support rather than duplicating generic TypeScript language features.
 
-## 10. Security and trust boundaries
+## 11. Security and trust boundaries
 
 - Obfuscation is optional and is not a security boundary. Browser-delivered code can be retrieved and inspected.
 - Never ship secrets, private credentials, authorization decisions, or trusted business logic to the browser.
@@ -280,6 +312,6 @@ Use TypeScript/TSX language support already provided by VS Code and TypeScript. 
 - Treat HTML injection, URL handling, authentication, WebSocket origins, CORS, and asset path resolution as explicit security concerns.
 - Keep third-party dependencies small, audited, and accompanied by license notices.
 
-## 11. Non-goals for the first vertical slice
+## 12. Non-goals for the first vertical slice
 
 Do not initially implement SSR, a custom bytecode VM, a JavaScript engine, a custom TypeScript type checker, a custom network protocol, automatic obfuscation, a complete design system, adaptive network heuristics, or a full language server. Prove a small end-to-end client-side application first.

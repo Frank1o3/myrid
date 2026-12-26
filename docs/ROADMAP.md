@@ -149,9 +149,12 @@ machine-dependent CI thresholds. See [`BENCHMARKING.md`](BENCHMARKING.md) for me
 
 ## Milestone 10 — Application toolchain and npm package integration
 
-**Status:** In progress. The first constrained browser-ESM resolver slice is implemented and
-compiler-tested. It reads the installed `node_modules` tree and does not make a general npm or
-package-manager compatibility claim.
+**Status:** In progress. The constrained browser-ESM resolver, an installable npm application
+example, safe project initialization, and non-emitting compiler/TypeScript checks are implemented.
+The package resolver reads the installed `node_modules` tree and does not make a general npm,
+CommonJS, or package-manager compatibility claim. The Rust dev server, reachable-input rebuild
+watcher, and non-rebuilding preview command are now implemented; full regression and quality gates
+remain before exit criteria can be marked complete.
 
 - [x] Re-audit the committed Milestone 9 checkout, package workspace, CLI, compiler graph, tests,
   and existing gaps before implementation.
@@ -164,13 +167,21 @@ package-manager compatibility claim.
 - [x] Document the current package-format and package-manager support matrix.
 - [x] Add a Firefox fixture importing an external package and verify its emitted static JS, lazy
   CSS, stylesheet media, and manifest URLs resolve and execute under a `/npm/` public base.
-- [ ] Validate real npm/yarn/pnpm installation output and broaden CommonJS diagnostics against
-  representative packages before treating package-manager and format compatibility as stable.
-- [ ] Decide CommonJS support from representative fixtures: either preserve its interop/cycle
-  semantics in native ESM output, or diagnose every unsupported pattern found by the fixture suite.
-- [ ] Provide an application example with `package.json`, lockfile, and a normal install/build
-  workflow.
-- [ ] Add safe `myrid init` and an honest `myrid check` after the dependency contract is stable.
+- [x] Smoke-test a real browser-ESM package install/build with npm 12.2.3, Yarn Classic 1.22.22,
+  and pnpm 12.31.0 on Node 26.15.0; pnpm's real virtual-store layout resolves. This is limited
+  installer evidence, not a broad package-manager compatibility claim.
+- [x] Defer CommonJS interop: reject declared CommonJS and ambiguous legacy `.js` entries, and add
+  source-located regressions for direct/computed `require`, `module.require`, `module.exports`,
+  `exports` assignments, and common transpiler-generated export mutations. A real `left-pad@1.3.0`
+  npm install also fails with the actionable ambiguous-legacy-entry diagnostic. Any future CommonJS
+  work needs explicit interop, cycle, and dynamic-require acceptance coverage.
+- [x] Provide `examples/npm-app` with a committed npm lockfile, local first-party runtime/router
+  dependencies, external `nanoid`, `tsconfig.json`, install/typecheck/build instructions, and a
+  Firefox check for package execution, reactivity, lazy navigation, and emitted graph output.
+- [x] Add safe `myrid init` with no-overwrite/path-boundary checks, current `myrid.toml`, a local
+  runtime package, TypeScript config, TSX starter, and next-step instructions. `myrid check` runs
+  non-emitting compiler analysis and TypeScript `--noEmit` when configured; absent checkers and
+  absent `tsconfig.json` are reported explicitly.
 - [ ] Add `myrid dev`, file watching/rebuild invalidation, and non-rebuilding `myrid preview` as a
   separate tested development-loop slice.
 - [ ] Preserve Milestones 1–9 and file-size governance.

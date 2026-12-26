@@ -1,5 +1,7 @@
 use std::{env, ffi::OsString, path::PathBuf, process::ExitCode};
 
+mod commands;
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -17,26 +19,54 @@ fn run() -> Result<(), String> {
 fn run_with_args(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     let mut arguments = args.into_iter();
     let Some(command) = arguments.next() else {
-        return Err("usage: myrid build [PROJECT_DIR]".to_owned());
+        return Err("usage: myrid <build|check|init|dev|preview> [ARGUMENT]".to_owned());
     };
-    if command != "build" {
-        return Err(format!(
-            "unknown command `{}`; expected `build`",
+    match command.to_str() {
+        Some("build") => {
+            let project_dir = project_argument(&mut arguments, "build")?;
+            let report =
+                myrid_compiler::build_project(project_dir).map_err(|error| error.to_string())?;
+            println!("built {}", report.output_dir.display());
+            Ok(())
+        }
+        Some("check") => {
+            let project_dir = project_argument(&mut arguments, "check")?;
+            commands::check(project_dir)
+        }
+        Some("init") => {
+            let project_name = arguments.next();
+            if arguments.next().is_some() {
+                return Err("usage: myrid init [PROJECT_NAME]".to_owned());
+            }
+            let path = commands::init(project_name.as_deref())?;
+            println!("created Myrid project at {}", path.display());
+            println!(
+                "next: enter the project directory, run `npm install`, then `myrid check` and `myrid build`"
+            );
+            Ok(())
+        }
+        Some("dev") => commands::dev(arguments),
+        Some("preview") => commands::preview(arguments),
+        _ => Err(format!(
+            "unknown command `{}`; expected one of `build`, `check`, `init`, `dev`, or `preview`",
             command.to_string_lossy()
-        ));
+        )),
     }
+}
+
+fn project_argument(
+    arguments: &mut impl Iterator<Item = OsString>,
+    command: &str,
+) -> Result<PathBuf, String> {
     let project_dir = match arguments.next() {
         Some(path) => PathBuf::from(path),
         None => env::current_dir()
             .map_err(|error| format!("could not read the current directory: {error}"))?,
     };
     if arguments.next().is_some() {
-        return Err("usage: myrid build [PROJECT_DIR]".to_owned());
+        return Err(format!("usage: myrid {command} [PROJECT_DIR]"));
     }
-
-    let report = myrid_compiler::build_project(project_dir).map_err(|error| error.to_string())?;
-    println!("built {}", report.output_dir.display());
-    Ok(())
+    Ok(project_dir)
 }
 
 #[cfg(test)]
@@ -87,7 +117,7 @@ mod tests {
     fn missing_command_reports_usage() {
         assert_eq!(
             run_with_args(args(&[])).expect_err("missing command should fail"),
-            "usage: myrid build [PROJECT_DIR]"
+            "usage: myrid <build|check|init|dev|preview> [ARGUMENT]"
         );
     }
 
@@ -115,5 +145,13 @@ mod tests {
             path.file_name()
                 .is_some_and(|name| name.to_string_lossy().starts_with("app."))
         }));
+    }
+
+    #[test]
+    fn check_command_validates_without_writing_output() {
+        let project = TestDirectory::new();
+        run_with_args([OsString::from("check"), project.0.clone().into_os_string()])
+            .expect("check command succeeds");
+        assert!(!project.0.join("dist").exists());
     }
 }

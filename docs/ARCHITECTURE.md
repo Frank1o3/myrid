@@ -43,7 +43,10 @@ TypeScript / TSX / CSS / project configuration
 
 The Rust compiler should own project discovery, parsing, framework-specific JSX lowering, semantic checks that belong to Myrid, IR construction, safe optimization passes, dependency analysis, chunk planning, asset naming, manifest generation, diagnostics, and CLI orchestration.
 
-Type-checking is distinct from syntax transformation. Prefer TypeScript's own type-checking tooling instead of attempting to recreate the complete TypeScript type system in Rust. The compiler may invoke or integrate with an appropriate TypeScript checker as a separate stage.
+Type-checking is distinct from syntax transformation. The Rust compiler performs graph, CSS, and
+framework validation; `myrid check` runs TypeScript with `--noEmit` when a root `tsconfig.json` is
+present. Without that config, it reports that type checking was skipped. It does not recreate the
+complete TypeScript type system in Rust.
 
 Evaluate existing Rust parser/tooling projects before implementing parsers. Oxc is one candidate to investigate; verify the current versions, API stability, TSX support, licensing, and maintenance before selecting it.
 
@@ -139,19 +142,23 @@ The compiler also resolves a constrained set of installed browser ESM packages f
 keys, the `browser`, `import`, and `default` export conditions, nested dependencies, literal
 dynamic imports, and root `browser` string / `module` / `main` fallback in that order (then
 `index.mjs`). Package targets are limited to `.mjs`, `.js`, and extensionless `.mjs`/`.js`
-probing. `main` and plain `default` `.js` targets require `type: module`. It rejects CommonJS
-package types and detected CommonJS syntax, Node built-ins, malformed manifests, blocked exports,
-unsupported target formats, and package paths outside the project. Type-only `types` targets are
-validated but never emitted. Package-relative CSS imports and media URLs use the existing CSS
-pipeline. Installed packages are build inputs only; only reachable modules and assets enter `dist`.
+probing. `main` and plain `default` `.js` targets require `type: module`. Declared CommonJS
+packages and ambiguous legacy `.js` entries fail with actionable diagnostics; targeted syntax
+checks also reject `require`, `module.require`, and common `exports` mutation patterns in modules
+selected as ESM. These checks do not constitute a complete CommonJS parser or interop layer. Node
+built-ins, malformed manifests, blocked exports, unsupported target formats, and package paths
+outside the project are also rejected. Type-only `types` targets are validated but never emitted.
+Package-relative CSS imports and media URLs use the existing CSS pipeline. Installed packages are
+build inputs only; only reachable modules and assets enter `dist`.
 
 This is not general npm or package-manager compatibility. Export patterns and arrays, `#` package
-self-references, object-valued `browser` maps, JSON modules, and CommonJS are not supported. A
-synthetic pnpm-style project-local `.pnpm` virtual store passes the resolver tests, but no real
-pnpm installation has been tested, so pnpm package-manager compatibility is not claimed. Workspace
-symlinks are supported only when their canonical target stays within the project root. The compiler
-does not contact a registry or read lockfiles. See the support matrix in the README and the
-sequencing decision in D-024.
+self-references, object-valued `browser` maps, JSON modules, and CommonJS are not supported. A real
+`nanoid@5.1.5` install/build smoke test passed under npm 12.2.3, Yarn Classic 1.22.22, and pnpm
+12.31.0 on Node 26.15.0; the pnpm virtual-store output resolved and no raw `node_modules` tree was
+emitted. This covers one browser-ESM dependency and does not establish broad manager compatibility.
+Workspace symlinks are supported only when their canonical target stays within the project root.
+The compiler does not contact a registry or read lockfiles. See the support matrix in the README and
+the sequencing decision in D-024.
 
 Never require Node.js APIs in browser runtime packages.
 
@@ -327,9 +334,25 @@ Suggested route partition for examples: `/assets/*` for static assets, `/api/*` 
 
 ## 10. Developer tools
 
+The CLI currently provides `init`, `check`, and `build`. `init` vendors the current runtime source
+and declarations into a local package because the first-party npm packages remain private; it does
+not add the router by default. The generated `frontend/index.html` is a reference shell because
+build output currently uses a compiler-generated HTML document. `check` performs compiler analysis
+without emitting or modifying `dist`, then runs TypeScript when configured.
+
+The CLI also provides `dev` and `preview`. `dev` serves under the manifest's public base, watches
+reachable source/CSS/media files, their package metadata, root package manager metadata, and
+`myrid.toml`, then runs full compiler rebuilds and injects a polling full-page reload client. The
+compiler has no reusable incremental graph API yet, so rebuild work is not incremental. `preview`
+reads the configured output directory and the base recorded in its version 4 manifest; it refuses
+missing/incompatible output and does not compile source. Both servers use one-year immutable cache
+headers only for content-fingerprinted assets, no-store for HTML/manifest, and real 404 responses
+for missing assets. SPA fallback is limited to extensionless HTML document requests outside asset
+directories.
+
 Planned tools include:
 
-- Rust CLI for initialization, development server, build, preview, and analysis.
+- Rust CLI development server, file watching, preview, and analysis.
 - Repository file-size auditor (`scripts/check-file-sizes.mjs`, configured by
   `scripts/file-size-policy.json`) and engineering guides under `docs/engineering/`.
 - File watcher and incremental rebuilds.

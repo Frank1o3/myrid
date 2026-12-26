@@ -11,4 +11,4 @@ mod output;
 mod tsx;
 
 pub use error::{MyridError, SourceLocation};
-pub use output::{BuildReport, build_project};
+pub use output::{BuildReport, CheckReport, OutputInfo, build_project, check_project, output_info};

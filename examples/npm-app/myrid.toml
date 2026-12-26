@@ -1,0 +1,6 @@
+entry = "frontend/main.tsx"
+output = "dist"
+
+[build]
+base = "/"
+delivery = "progressive"

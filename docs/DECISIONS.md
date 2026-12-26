@@ -327,6 +327,18 @@ The first package format contract is deliberately narrow and must be documented 
 general npm compatibility is claimed. Existing first-party package manifests remain private; public
 publication policy is a separate maintainer decision.
 
+`myrid init` therefore embeds the repository's current runtime source, declarations, and license
+notice into `vendor/myrid-runtime`, with an explicit `file:` runtime dependency. This lets a new
+project install and type-check without publishing the private package. The router is omitted unless
+the application needs it. The vendored runtime is a snapshot from the CLI version used to initialize
+the project; updating it remains an explicit project dependency change.
+
+The initial Rust development loop polls reachable source inputs and reruns the full compiler.
+Current compiler APIs do not preserve reusable graph/transform state, so no incremental build claim
+is made. The dev server performs full-page reloads after successful rebuilds. `preview` serves only
+existing schema version 4 output and obtains its public base from the build manifest, preserving the
+deployment path used by that build.
+
 ## Open questions to resolve with working examples
 
 1. Named slots, fragments, multi-root components, and keyed list reconciliation.

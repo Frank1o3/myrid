@@ -94,6 +94,47 @@ output = "dist"
 admin = "src/admin.ts"
 ```
 
+## CLI project setup and checks
+
+Install the CLI from a Myrid checkout, create a project, then install its development dependencies:
+
+```sh
+cargo install --path <myrid-checkout>/crates/myrid-cli
+myrid init my-app
+cd my-app
+npm install
+myrid check
+myrid build
+```
+
+`myrid init` also works without a name to scaffold the current directory. It refuses existing
+scaffold-file collisions, creates the current `myrid.toml` format, and vendors the first-party
+runtime source/types under `vendor/myrid-runtime` as a local file dependency. The router remains
+optional. TypeScript is added as a development dependency; install creates the lockfile. The
+generated `frontend/index.html` is a reference shell; the compiler currently generates
+`dist/index.html` itself.
+
+`myrid check` validates the compiler module/CSS graph without writing or changing build output. If
+`tsconfig.json` exists, it also runs the project-local TypeScript checker (or `tsc` on `PATH`) with
+`--noEmit`; if no config exists, it clearly reports that type checking was skipped. A configured
+but unavailable TypeScript checker is an error with install guidance.
+
+For a development server and a server for an existing production build:
+
+```sh
+myrid dev [PROJECT_DIR] [--host HOST] [--port PORT]
+myrid preview [PROJECT_DIR] [--host HOST] [--port PORT]
+```
+
+`dev` builds first, serves the configured public base (default `127.0.0.1:3000`), watches reachable
+source modules, CSS, media, package metadata, lockfiles, and project config, then performs a full
+rebuild and browser page reload after changes. The compiler does not yet expose reusable
+incremental graph state. `preview` uses the configured output directory and base recorded in its
+version 4 manifest, defaults to port `4173`, and fails if an existing build is missing; it never
+builds. Both servers serve hashed assets as immutable for one year, keep HTML and the manifest
+uncached, and return real 404s for missing assets. An extensionless HTML navigation under the
+configured base receives the SPA shell; asset paths do not.
+
 The build writes:
 
 ```text
@@ -241,20 +282,44 @@ The currently tested package contract is intentionally narrow:
   `main`, then `index.mjs`; direct package subpaths are allowed only when `exports` is absent.
 - Targets may be `.mjs`, `.js`, or extensionless (which probes `.mjs` then `.js`). Root `.js`
   entries selected through `main` or a plain `default` target require `"type": "module"`; package
-  `"type": "commonjs"`, detected `require`/`exports`/`module.exports` patterns, Node built-ins,
-  JSON, Wasm, and other module formats receive diagnostics. `browser` must be an entry string;
+  `"type": "commonjs"`, detected `require`/`module.require`/`exports` patterns, Node built-ins,
+  JSON, Wasm, and other module formats receive diagnostics. A legacy root `.js` entry without ESM
+  metadata is rejected with a likely-CommonJS diagnostic. `browser` must be an entry string;
   browser maps, package self-references, and export patterns are not supported yet.
 - Nested dependencies and workspace symlinks whose canonical targets stay inside the project root
   are supported and deduplicated by canonical file identity. Symlinks outside the project are
-  rejected. A synthetic pnpm-style project-local `.pnpm` virtual-store layout passes the resolver
-  tests, but no real pnpm installation has been tested, so pnpm package-manager compatibility is
-  not claimed.
+  rejected. A real `nanoid@5.1.5` install/build smoke test passes with npm 12.2.3, Yarn Classic
+  1.22.22, and pnpm 12.31.0 on Node 26.15.0; the pnpm build resolves its `.pnpm` virtual-store
+  modules and emits no raw `node_modules` directory. This is one browser-ESM package across three
+  installer layouts, not a broad package-manager compatibility guarantee.
 - Type declaration targets are checked for existence and never emitted. This is not TypeScript type
   checking. Package-relative CSS imports and CSS media URLs use the existing CSS pipeline.
 
-The deterministic fixtures construct `node_modules` directly; no real external npm/yarn install or
-lockfile has been tested or consumed by the compiler. Package-manager installation compatibility
-remains a follow-up before this support matrix is treated as stable.
+The deterministic resolver fixtures still construct package trees directly and do not use a
+registry. The compiler reads installed files and package metadata, not npm/yarn/pnpm lockfiles. A
+real `left-pad@1.3.0` npm install was also checked and fails at its legacy `.js` entry with an
+actionable likely-CommonJS diagnostic. CommonJS remains unsupported; syntax detection is targeted
+coverage, not a complete CommonJS parser or compatibility guarantee.
+
+### Installed-package application example
+
+[`examples/npm-app`](examples/npm-app) is a small routed application with `package.json`, a
+committed npm lockfile, a strict TypeScript configuration, local first-party runtime/router
+dependencies, and the external `nanoid` package. Run its install, type check, and build from the
+repository root:
+
+```sh
+npm ci --prefix examples/npm-app --workspaces=false
+npm --prefix examples/npm-app run typecheck
+npm --prefix examples/npm-app run build
+npm run test:browser:npm-app
+```
+
+The example uses `nanoid` at runtime and TypeScript only for development checks. Its lazy feature
+route stays a dynamic graph edge, and the build emits only reachable application/package modules;
+the generated `dist/` contains no copied `node_modules`. The current compiler generates
+`dist/index.html`; `frontend/index.html` is a source shell and is not consumed by the build yet. The
+Firefox example command reuses the installed dependency tree and never runs a package install.
 
 Relative project imports accept `.ts`, `.tsx`, `.mjs`, and `.js` files. Extensionless resolution
 probes `.ts`, `.tsx`, `.mjs`, `.js`, then matching `index` files; trailing-slash specifiers probe

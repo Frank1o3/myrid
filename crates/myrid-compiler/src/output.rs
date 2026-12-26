@@ -6,7 +6,7 @@ use std::{
 
 use crate::{
     MyridError,
-    config::discover_project,
+    config::{discover_output_location, discover_project},
     css,
     graph::{
         DependencyEdge, DependencyKind, ProjectGraph, ROUTER_MODULE_ID, RUNTIME_MODULE_ID,
@@ -18,7 +18,7 @@ use crate::{
     },
     tsx::compile_tsx_with_imports,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 const RUNTIME_SOURCE: &str = include_str!("../../../packages/myrid-runtime/src/index.js");
@@ -41,6 +41,34 @@ pub struct BuildReport {
     pub runtime: Option<PathBuf>,
     /// Absolute generated entry modules keyed by their configured names.
     pub entrypoints: BTreeMap<String, PathBuf>,
+}
+
+/// Summary of compiler validations performed without writing build output.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CheckReport {
+    /// Absolute path to the primary TSX entry point.
+    pub entry: PathBuf,
+    /// Reachable source modules validated by the compiler.
+    pub modules: usize,
+    /// Reachable stylesheet sources validated by the CSS pipeline.
+    pub stylesheets: usize,
+}
+
+/// Existing static output metadata for the non-rebuilding preview server.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutputInfo {
+    /// Absolute path to the configured project root.
+    pub project_root: PathBuf,
+    /// Absolute path to the configured output directory.
+    pub directory: PathBuf,
+    /// Normalized public asset base recorded in the output manifest.
+    pub base: String,
+}
+
+#[derive(Deserialize)]
+struct ManifestHeader {
+    schema_version: u32,
+    base: String,
 }
 
 #[derive(Serialize)]
@@ -119,7 +147,93 @@ struct ManifestDuplicate {
 /// Project source boundaries are preserved. The build writes hashed JavaScript assets, an HTML
 /// shell, and `manifest.json`; it leaves unrelated files in the output directory alone.
 pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, MyridError> {
-    let project = discover_project(project_dir.as_ref())?;
+    compile_project(project_dir.as_ref(), true).map(|(report, _, _)| report)
+}
+
+/// Validate the configured compiler graph and CSS without creating or changing output files.
+pub fn check_project(project_dir: impl AsRef<Path>) -> Result<CheckReport, MyridError> {
+    let (report, modules, stylesheets) = compile_project(project_dir.as_ref(), false)?;
+    Ok(CheckReport {
+        entry: report.entry,
+        modules,
+        stylesheets,
+    })
+}
+
+/// Locate a built project output and read its public base without compiling source files.
+pub fn output_info(project_dir: impl AsRef<Path>) -> Result<OutputInfo, MyridError> {
+    let location = discover_output_location(project_dir.as_ref())?;
+    let manifest_path = location.output_path.join("manifest.json");
+    let manifest_text = fs::read_to_string(&manifest_path)
+        .map_err(|error| MyridError::io(&manifest_path, error))?;
+    let manifest: ManifestHeader = serde_json::from_str(&manifest_text).map_err(|error| {
+        MyridError::config(
+            &manifest_path,
+            None,
+            format!("cannot read built manifest: {error}"),
+        )
+    })?;
+    if manifest.schema_version != 4 {
+        return Err(MyridError::config(
+            &manifest_path,
+            None,
+            format!(
+                "preview requires manifest schema version 4; found {}",
+                manifest.schema_version
+            ),
+        ));
+    }
+    if !valid_manifest_base(&manifest.base) {
+        return Err(MyridError::config(
+            &manifest_path,
+            None,
+            "built manifest contains an invalid public asset base",
+        ));
+    }
+    Ok(OutputInfo {
+        project_root: location.root_path,
+        directory: location.output_path,
+        base: manifest.base,
+    })
+}
+
+fn valid_manifest_base(base: &str) -> bool {
+    base == "/"
+        || (base.starts_with('/')
+            && base.ends_with('/')
+            && !base.starts_with("//")
+            && !base.contains(['\\', '?', '#', '"', '<', '>'])
+            && valid_percent_escapes(base)
+            && !base.chars().any(char::is_control)
+            && !base
+                .split('/')
+                .any(|segment| segment == "." || segment == ".."))
+}
+
+fn valid_percent_escapes(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len()
+                || !bytes[index + 1].is_ascii_hexdigit()
+                || !bytes[index + 2].is_ascii_hexdigit()
+            {
+                return false;
+            }
+            index += 3;
+        } else {
+            index += 1;
+        }
+    }
+    true
+}
+
+fn compile_project(
+    project_dir: &Path,
+    emit_files: bool,
+) -> Result<(BuildReport, usize, usize), MyridError> {
+    let project = discover_project(project_dir)?;
     let graph = build_graph(&project)?;
     let css_build = css::compile_project(&graph.root, &graph.stylesheets, project.mode)?;
     let mut templates = BTreeMap::new();
@@ -232,25 +346,27 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         .expect("project discovery always provides the app entry")
         .clone();
 
-    let assets_dir = project.output_path.join("assets");
-    fs::create_dir_all(&assets_dir).map_err(|error| MyridError::io(&assets_dir, error))?;
-    for (id, javascript) in &generated {
-        let path = project.output_path.join(
-            asset_paths
-                .get(id)
-                .expect("generated module has an asset path"),
-        );
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|error| MyridError::io(parent, error))?;
+    if emit_files {
+        let assets_dir = project.output_path.join("assets");
+        fs::create_dir_all(&assets_dir).map_err(|error| MyridError::io(&assets_dir, error))?;
+        for (id, javascript) in &generated {
+            let path = project.output_path.join(
+                asset_paths
+                    .get(id)
+                    .expect("generated module has an asset path"),
+            );
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|error| MyridError::io(parent, error))?;
+            }
+            fs::write(&path, javascript).map_err(|error| MyridError::io(&path, error))?;
         }
-        fs::write(&path, javascript).map_err(|error| MyridError::io(&path, error))?;
-    }
-    for (relative, bytes) in &css_build.files {
-        let path = project.output_path.join(relative);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|error| MyridError::io(parent, error))?;
+        for (relative, bytes) in &css_build.files {
+            let path = project.output_path.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).map_err(|error| MyridError::io(parent, error))?;
+            }
+            fs::write(&path, bytes).map_err(|error| MyridError::io(&path, error))?;
         }
-        fs::write(&path, bytes).map_err(|error| MyridError::io(&path, error))?;
     }
 
     let module_entrypoints = module_entrypoints(&graph);
@@ -401,9 +517,6 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         .map_err(|error| MyridError::config(&project.output_path, None, error.to_string()))?;
     manifest_text.push('\n');
     let manifest_path = project.output_path.join("manifest.json");
-    fs::write(&manifest_path, manifest_text)
-        .map_err(|error| MyridError::io(&manifest_path, error))?;
-
     let html_path = project.output_path.join("index.html");
     let primary_stylesheets = entrypoint_stylesheets
         .get("app")
@@ -411,14 +524,18 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         .flatten()
         .map(|id| asset_url(&css_build.stylesheets[id].file, &project.base))
         .collect::<Vec<_>>();
-    fs::write(
-        &html_path,
-        index_html(
-            &asset_url(&primary_asset, &project.base),
-            &primary_stylesheets,
-        ),
-    )
-    .map_err(|error| MyridError::io(&html_path, error))?;
+    if emit_files {
+        fs::write(&manifest_path, manifest_text)
+            .map_err(|error| MyridError::io(&manifest_path, error))?;
+        fs::write(
+            &html_path,
+            index_html(
+                &asset_url(&primary_asset, &project.base),
+                &primary_stylesheets,
+            ),
+        )
+        .map_err(|error| MyridError::io(&html_path, error))?;
+    }
 
     let entrypoints = entry_assets
         .into_iter()
@@ -430,15 +547,19 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         .map(|path| project.output_path.join(path));
     let javascript_path = project.output_path.join(primary_asset);
 
-    Ok(BuildReport {
-        entry: project.entry_path,
-        output_dir: project.output_path,
-        javascript: javascript_path,
-        html: html_path,
-        manifest: manifest_path,
-        runtime,
-        entrypoints,
-    })
+    Ok((
+        BuildReport {
+            entry: project.entry_path,
+            output_dir: project.output_path,
+            javascript: javascript_path,
+            html: html_path,
+            manifest: manifest_path,
+            runtime,
+            entrypoints,
+        },
+        graph.modules.len(),
+        css_build.stylesheets.len(),
+    ))
 }
 
 fn placeholder_imports(dependencies: &[DependencyEdge]) -> BTreeMap<String, String> {

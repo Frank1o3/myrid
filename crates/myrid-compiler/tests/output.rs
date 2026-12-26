@@ -8,7 +8,7 @@ use std::{
 
 use serde_json::Value;
 
-use myrid_compiler::build_project;
+use myrid_compiler::{build_project, check_project, output_info};
 
 static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
 
@@ -91,6 +91,55 @@ fn writes_hashed_modules_html_and_versioned_manifest() {
             "unexpected `{forbidden}` in generated code"
         );
     }
+}
+
+#[test]
+fn checks_compiler_graph_without_creating_build_output() {
+    let project = TestDirectory::new();
+    let report = check_project(&project.0).expect("check sample project");
+
+    assert_eq!(report.entry, project.0.join("src/main.tsx"));
+    assert!(report.modules > 0);
+    assert_eq!(report.stylesheets, 0);
+    assert!(!project.0.join("dist").exists());
+}
+
+#[test]
+fn checks_leave_existing_output_files_untouched() {
+    let project = TestDirectory::new();
+    let output = project.0.join("dist");
+    fs::create_dir_all(&output).expect("create existing output directory");
+    fs::write(output.join("keep.txt"), "user output").expect("write existing output marker");
+
+    check_project(&project.0).expect("check project with existing output");
+
+    assert_eq!(
+        fs::read_to_string(output.join("keep.txt")).expect("read output marker"),
+        "user output"
+    );
+    assert!(!output.join("index.html").exists());
+    assert!(!output.join("manifest.json").exists());
+}
+
+#[test]
+fn locates_built_output_without_requiring_or_compiling_source() {
+    let project = TestDirectory::new();
+    fs::write(
+        project.0.join("myrid.toml"),
+        "entry = \"src/main.tsx\"\n[build]\nbase = \"/console/\"\n",
+    )
+    .expect("configure subpath output");
+    let report = build_project(&project.0).expect("build configured project");
+    fs::remove_file(project.0.join("src/main.tsx")).expect("remove source after build");
+
+    let output = output_info(&project.0).expect("inspect existing build output");
+
+    assert_eq!(
+        output.project_root,
+        project.0.canonicalize().expect("project root")
+    );
+    assert_eq!(output.directory, report.output_dir);
+    assert_eq!(output.base, "/console/");
 }
 
 #[test]

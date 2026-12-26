@@ -1,0 +1,17 @@
+{
+  "name": "myrid-npm-app-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cargo run --manifest-path ../../Cargo.toml -p myrid-cli -- build .",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@myrid/router": "file:../../packages/myrid-router",
+    "@myrid/runtime": "file:../../packages/myrid-runtime",
+    "nanoid": "5.1.5"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

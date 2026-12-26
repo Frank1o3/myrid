@@ -496,7 +496,7 @@ fn resolve_target_path(
                 source,
                 span.start as usize,
                 format!(
-                    "package `{package_name}` selects `{target}` without an explicit ESM entry; use `.mjs`, `type: module`, `module`, or an `import`/`browser` export condition"
+                    "package `{package_name}` selects `{target}` without explicit ESM metadata; it may be CommonJS. Use `.mjs`, `type: module`, `module`, or an `import`/`browser` export condition"
                 ),
             ));
         }

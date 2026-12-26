@@ -518,6 +518,89 @@ fn rejects_node_builtins_commonjs_and_blocked_or_escaping_exports_with_locations
 }
 
 #[test]
+fn rejects_representative_commonjs_module_patterns_with_source_locations() {
+    let patterns = [
+        (
+            "direct require",
+            "const value = require('dep'); export default value;",
+        ),
+        (
+            "module.require",
+            "const value = module.require('dep'); export default value;",
+        ),
+        (
+            "computed module.require",
+            "const value = module['require']('dep'); export default value;",
+        ),
+        ("module.exports", "module.exports = { value: 1 };"),
+        ("exports assignment", "exports.value = 1;"),
+        (
+            "transpiled export marker",
+            "Object.defineProperty(exports, '__esModule', { value: true });",
+        ),
+        (
+            "transpiled export assignment",
+            "Object.defineProperty(exports, 'value', { enumerable: true, get() { return 1; } });",
+        ),
+        (
+            "transpiled export merge",
+            "Object.assign(exports, { value: 1 });",
+        ),
+    ];
+
+    for (label, source) in patterns {
+        let project = TestProject::new();
+        project.write(
+            "src/main.tsx",
+            "import value from 'legacy-cjs'; function App() { return <main>{value}</main>; }",
+        );
+        project.write(
+            "node_modules/legacy-cjs/package.json",
+            r#"{"name":"legacy-cjs","type":"module","exports":"./index.mjs"}"#,
+        );
+        project.write("node_modules/legacy-cjs/index.mjs", source);
+
+        let error = match build_project(&project.0) {
+            Ok(_) => panic!("{label} CommonJS pattern should be rejected"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .to_string()
+                .contains("CommonJS `require` and `exports`"),
+            "unexpected {label} diagnostic: {error}"
+        );
+        assert!(
+            error
+                .to_string()
+                .contains("node_modules/legacy-cjs/index.mjs:1:"),
+            "{label} should point at the package source: {error}"
+        );
+    }
+}
+
+#[test]
+fn diagnoses_legacy_javascript_entry_without_esm_metadata_as_probable_commonjs() {
+    let project = TestProject::new();
+    project.write(
+        "src/main.tsx",
+        "import value from 'legacy-main'; function App() { return <main>{value}</main>; }",
+    );
+    project.write(
+        "node_modules/legacy-main/package.json",
+        r#"{"name":"legacy-main","main":"index.js"}"#,
+    );
+    project.write(
+        "node_modules/legacy-main/index.js",
+        "module.exports = 'legacy';",
+    );
+
+    let error = build_project(&project.0).expect_err("reject ambiguous legacy JavaScript entry");
+    assert!(error.to_string().contains("may be CommonJS"));
+    assert!(error.to_string().contains("src/main.tsx:1:"));
+}
+
+#[test]
 fn reports_malformed_and_missing_package_metadata_at_the_import() {
     let project = TestProject::new();
     project.write(

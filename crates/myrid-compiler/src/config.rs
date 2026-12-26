@@ -73,6 +73,11 @@ pub(crate) struct DiscoveredProject {
     pub(crate) delivery: DeliveryMode,
 }
 
+pub(crate) struct OutputLocation {
+    pub(crate) root_path: PathBuf,
+    pub(crate) output_path: PathBuf,
+}
+
 fn default_base() -> String {
     "/".to_owned()
 }
@@ -132,6 +137,35 @@ pub(crate) fn discover_project(project_dir: &Path) -> Result<DiscoveredProject, 
         mode: config.mode,
         base,
         delivery: config.build.delivery,
+    })
+}
+
+/// Read the configured project/output locations without requiring the source entry to exist.
+pub(crate) fn discover_output_location(project_dir: &Path) -> Result<OutputLocation, MyridError> {
+    let root = project_dir
+        .canonicalize()
+        .map_err(|error| MyridError::io(project_dir, error))?;
+    if !root.is_dir() {
+        return Err(MyridError::config(
+            project_dir,
+            None,
+            "project path must be a directory",
+        ));
+    }
+    let config_path = root.join(CONFIG_FILE);
+    let config_text = std::fs::read_to_string(&config_path)
+        .map_err(|error| MyridError::io(&config_path, error))?;
+    let config: ProjectConfig = toml::from_str(&config_text).map_err(|error| {
+        let location = error
+            .span()
+            .map(|span| source_location(&config_text, span.start));
+        MyridError::config(&config_path, location, error.to_string())
+    })?;
+    let output_relative = validate_relative_path(&config_path, &config.output, "output directory")?;
+    let output_path = resolve_output_path(&root, &config_path, &output_relative)?;
+    Ok(OutputLocation {
+        root_path: root,
+        output_path,
     })
 }
 

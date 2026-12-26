@@ -615,7 +615,8 @@ struct ModuleRestrictions {
 
 impl<'a> Visit<'a> for ModuleRestrictions {
     fn visit_call_expression(&mut self, expression: &oxc_ast::ast::CallExpression<'a>) {
-        if is_require_expression(&expression.callee) {
+        if is_require_expression(&expression.callee) || is_commonjs_export_mutation_call(expression)
+        {
             self.commonjs.get_or_insert(expression.span);
         }
         walk::walk_call_expression(self, expression);
@@ -661,10 +662,37 @@ fn is_require_expression(expression: &oxc_ast::ast::Expression<'_>) -> bool {
     match expression {
         oxc_ast::ast::Expression::Identifier(identifier) => identifier.name == "require",
         oxc_ast::ast::Expression::StaticMemberExpression(member) => {
-            is_require_expression(&member.object)
+            (member.property.name == "require"
+                && matches!(&member.object, oxc_ast::ast::Expression::Identifier(identifier) if identifier.name == "module"))
+                || is_require_expression(&member.object)
+        }
+        oxc_ast::ast::Expression::ComputedMemberExpression(member) => {
+            (matches!(
+                (&member.object, &member.expression),
+                (oxc_ast::ast::Expression::Identifier(identifier), oxc_ast::ast::Expression::StringLiteral(property))
+                    if identifier.name == "module" && property.value == "require"
+            )) || is_require_expression(&member.object)
         }
         _ => false,
     }
+}
+
+fn is_commonjs_export_mutation_call(expression: &oxc_ast::ast::CallExpression<'_>) -> bool {
+    use oxc_ast::ast::{Argument, Expression};
+
+    let is_export_mutator = matches!(
+        &expression.callee,
+        Expression::StaticMemberExpression(member)
+            if matches!(&member.object, Expression::Identifier(object) if object.name == "Object")
+                && (member.property.name == "assign"
+                    || member.property.name == "defineProperty"
+                    || member.property.name == "defineProperties")
+    );
+    is_export_mutator
+        && matches!(
+            expression.arguments.first(),
+            Some(Argument::Identifier(identifier)) if identifier.name == "exports"
+        )
 }
 
 fn is_commonjs_assignment_target(target: &oxc_ast::ast::AssignmentTarget<'_>) -> bool {

@@ -542,6 +542,7 @@ name = "myrid-cli"
 version = "0.1.0"
 dependencies = [
  "myrid-compiler",
+ "serde_json",
 ]
 
 [[package]]

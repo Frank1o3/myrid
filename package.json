@@ -8,6 +8,7 @@
     "test:runtime": "npm --workspace @myrid/runtime run test",
     "test:router": "npm --workspace @myrid/router run test",
     "test:browser": "python3 scripts/run-browser-smoke.py",
+    "test:browser:npm-app": "python3 scripts/run-npm-app-browser-smoke.py",
     "test:file-sizes": "node --test scripts/check-file-sizes.test.mjs",
     "check:file-sizes": "node scripts/check-file-sizes.mjs",
     "typecheck:runtime": "npm --workspace @myrid/runtime run typecheck",

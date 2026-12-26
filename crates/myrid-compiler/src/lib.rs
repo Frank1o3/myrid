@@ -6,6 +6,7 @@ mod error;
 mod graph;
 mod hash;
 mod module;
+mod npm;
 mod output;
 mod tsx;
 

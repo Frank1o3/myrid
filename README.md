@@ -121,7 +121,7 @@ The version 4 manifest has these fields:
 | --- | --- |
 | `schema_version` | Manifest schema version, currently `4`. |
 | `entrypoints` | Entry name mapped to its source module ID, emitted file, and ordered static root stylesheet files. |
-| `modules` | Emitted TypeScript and CSS mapping module IDs, files, SHA-256 values, static and dynamic dependencies, direct stylesheet source IDs, re-exports, and entry sharing. |
+| `modules` | Emitted project TypeScript, supported package ESM, and CSS mapping module IDs, files, SHA-256 values, static and dynamic dependencies, direct stylesheet source IDs, re-exports, and entry sharing. |
 | `stylesheets` | Source stylesheet IDs, hashed CSS files, hashes, CSS `@import` relationships, copied media assets, CSS Module mapping IDs, and configured entrypoints that load them statically. |
 | `runtime` | The first-party runtime asset and SHA-256 value, when used. |
 | `analysis` | Runtime-unreachable source files, repeated references to a dependency, and circular dependency groups. |
@@ -187,9 +187,10 @@ earlier milestones. Schema version 4 adds direct module-to-stylesheet relationsh
 must check `schema_version` before reading version-specific fields. See
 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the current contract.
 
-Module IDs are normalized project-relative source paths. Dependency lists use those IDs, with
-`@myrid/runtime` and `@myrid/router` identifying separate first-party assets. Type-only imports are
-checked for valid local paths but do not add runtime graph edges or generated modules.
+Module IDs are normalized project-relative paths, including reachable installed package files under
+`node_modules`. Dependency lists use those IDs, with `@myrid/runtime` and `@myrid/router`
+identifying separate first-party assets. Type-only imports are checked against local files or
+supported package declaration targets but do not add runtime graph edges or generated modules.
 
 The current TSX compiler lowers JSX across all reachable `.tsx` modules (both the primary `app`
 entry and reusable component modules). It supports ordinary TypeScript/TSX function components
@@ -213,11 +214,10 @@ Fragments (`<>...</>`), spread attributes/children, namespaced tags/attributes, 
 props/attributes, passing both a `children` attribute and JSX children, literal non-function event
 handlers, unsupported `on*` events, and `export default` in the primary `app` entry (reserved for the
 mounted handle) are rejected with source-located diagnostics. Reusable component modules never
-auto-mount when imported. Literal relative dynamic imports are supported; variable-based module
-paths and imports from packages other than `@myrid/runtime` and `@myrid/router` remain unsupported.
-Type checking remains separate from the
-Rust compiler. The first-party runtime and router use strict JSDoc checking, and the example
-(including its reusable components) can be checked with the workspace scripts:
+auto-mount when imported. Literal relative and supported package dynamic imports are supported;
+variable-based module paths and unsupported package formats remain rejected. Type checking remains
+separate from the Rust compiler. The first-party runtime and router use strict JSDoc checking, and
+the example (including its reusable components) can be checked with the workspace scripts:
 
 ```sh
 npm ci
@@ -227,12 +227,41 @@ npm run typecheck:example
 ```
 
 The runtime and router packages are `packages/myrid-runtime` and `packages/myrid-router`. The
-compiler resolves their specifiers to separate first-party assets; this is explicit package
-resolution, not general package resolution. Relative imports accept `.ts`, `.tsx`, extensionless `.ts` then
-`.tsx`, and `index.ts` then `index.tsx` (trailing-slash specifiers such as `./dir/` probe only
-`index.ts` then `index.tsx`). `.js` specifiers map to `.ts` then `.tsx`; `.jsx` maps to `.tsx`.
-Imports that resolve outside the configured project root are rejected, including symlinks
-that point outside it. Literal dynamic imports are emitted as independently hashed native modules.
+compiler resolves their specifiers to separate first-party assets. In addition, the initial npm
+resolution slice reads the existing `node_modules` tree and includes only reachable package
+modules; it never contacts a registry or copies the whole tree. The application package manager
+still owns installation and lockfiles.
+
+The currently tested package contract is intentionally narrow:
+
+- Bare imports and exact package subpaths resolve through ancestor `node_modules` directories.
+- `package.json` `exports` supports exact keys and the `browser`, `import`, `default`, and
+  type-only `types` conditions. Export condition order follows the package manifest. Patterns and
+  arrays are rejected. Without `exports`, root selection is `browser` string, then `module`, then
+  `main`, then `index.mjs`; direct package subpaths are allowed only when `exports` is absent.
+- Targets may be `.mjs`, `.js`, or extensionless (which probes `.mjs` then `.js`). Root `.js`
+  entries selected through `main` or a plain `default` target require `"type": "module"`; package
+  `"type": "commonjs"`, detected `require`/`exports`/`module.exports` patterns, Node built-ins,
+  JSON, Wasm, and other module formats receive diagnostics. `browser` must be an entry string;
+  browser maps, package self-references, and export patterns are not supported yet.
+- Nested dependencies and workspace symlinks whose canonical targets stay inside the project root
+  are supported and deduplicated by canonical file identity. Symlinks outside the project are
+  rejected. A synthetic pnpm-style project-local `.pnpm` virtual-store layout passes the resolver
+  tests, but no real pnpm installation has been tested, so pnpm package-manager compatibility is
+  not claimed.
+- Type declaration targets are checked for existence and never emitted. This is not TypeScript type
+  checking. Package-relative CSS imports and CSS media URLs use the existing CSS pipeline.
+
+The deterministic fixtures construct `node_modules` directly; no real external npm/yarn install or
+lockfile has been tested or consumed by the compiler. Package-manager installation compatibility
+remains a follow-up before this support matrix is treated as stable.
+
+Relative project imports accept `.ts`, `.tsx`, `.mjs`, and `.js` files. Extensionless resolution
+probes `.ts`, `.tsx`, `.mjs`, `.js`, then matching `index` files; trailing-slash specifiers probe
+only index files. Explicit `.js` specifiers try `.ts`, `.tsx`, then the JavaScript file, while
+`.mjs` resolves exactly and `.jsx` maps to `.tsx`. Imports that resolve outside the configured
+project root are rejected, including symlinks that point outside it. Literal dynamic imports,
+including package imports, are emitted as independently hashed native modules.
 
 The primary entry module exports `mountApp(target)` (delegating to `mount(App, target)`) and
 default-exports the handle for its automatic `#app` mount. Any component can be mounted and

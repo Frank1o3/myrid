@@ -133,7 +133,25 @@ first-party package. A router import produces one graph node and one hashed `ass
 asset per build, with a normal dependency on the runtime asset. The package uses native History API
 and URL primitives, keeps `RouterView`'s host mounted, and gives the active route subtree an
 independent runtime owner. Routes may use literal native dynamic imports through loader functions.
-This does not implement npm package resolution or a virtual DOM.
+
+The compiler also resolves a constrained set of installed browser ESM packages from ancestor
+`node_modules` directories. It supports bare specifiers, exact package subpaths, exact `exports`
+keys, the `browser`, `import`, and `default` export conditions, nested dependencies, literal
+dynamic imports, and root `browser` string / `module` / `main` fallback in that order (then
+`index.mjs`). Package targets are limited to `.mjs`, `.js`, and extensionless `.mjs`/`.js`
+probing. `main` and plain `default` `.js` targets require `type: module`. It rejects CommonJS
+package types and detected CommonJS syntax, Node built-ins, malformed manifests, blocked exports,
+unsupported target formats, and package paths outside the project. Type-only `types` targets are
+validated but never emitted. Package-relative CSS imports and media URLs use the existing CSS
+pipeline. Installed packages are build inputs only; only reachable modules and assets enter `dist`.
+
+This is not general npm or package-manager compatibility. Export patterns and arrays, `#` package
+self-references, object-valued `browser` maps, JSON modules, and CommonJS are not supported. A
+synthetic pnpm-style project-local `.pnpm` virtual store passes the resolver tests, but no real
+pnpm installation has been tested, so pnpm package-manager compatibility is not claimed. Workspace
+symlinks are supported only when their canonical target stays within the project root. The compiler
+does not contact a registry or read lockfiles. See the support matrix in the README and the
+sequencing decision in D-024.
 
 Never require Node.js APIs in browser runtime packages.
 
@@ -155,9 +173,10 @@ dist/
         └── src/shared.ts.<sha256>.js
 ```
 
-Myrid currently keeps one output module per reachable TypeScript source file. `app` is the primary
-HTML entry; optional named entries are emitted under `assets/entries/`. Other source modules retain
-their project-relative path below `assets/modules/`. The first-party runtime has its own asset.
+Myrid keeps one output module per reachable project TypeScript/TSX file and per supported npm ESM
+file. `app` is the primary HTML entry; optional named entries are emitted under `assets/entries/`.
+Other source modules retain their project-relative path below `assets/modules/`, including reachable
+package files. The first-party runtime has its own asset.
 Names include deterministic SHA-256 graph fingerprints: a dependency change updates the fingerprint
 of modules that depend on it, and all members of a circular dependency group share that group's
 fingerprint input. The manifest's `sha256` fields hash the final emitted bytes. These files are
@@ -171,7 +190,7 @@ delivery settings and dynamic dependency relationships:
 | --- | --- |
 | `schema_version` | Integer schema version, currently `4`. |
 | `entrypoints` | Name to `{ module, file, stylesheets }` mapping. The `app` entry and its ordered static root CSS files are referenced from `index.html`. |
-| `modules` | TypeScript source and CSS mapping module IDs, output file, final-byte SHA-256, static `dependencies`, `dynamic_dependencies`, ordered direct stylesheet source IDs, re-exports, entry names, and a `shared` flag. |
+| `modules` | Project TypeScript, supported npm ESM, and CSS mapping module IDs, output file, final-byte SHA-256, static `dependencies`, `dynamic_dependencies`, ordered direct stylesheet source IDs, re-exports, entry names, and a `shared` flag. |
 | `stylesheets` | Source ID, hashed CSS file and SHA-256, module flag/mapping ID, CSS `@import` IDs, copied `url()` assets, and configured entries that load each stylesheet statically. |
 | `runtime` | `{ file, sha256 }` for the independent first-party runtime, or `null`. |
 | `base`, `delivery` | Normalized public asset base and selected global delivery mode. |

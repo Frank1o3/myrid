@@ -91,7 +91,7 @@ pub(crate) fn compile_typescript_module(
         MyridError::config(
             source_path,
             None,
-            "only project-local .ts and .tsx modules are supported",
+            "only project-local .ts, .tsx, .js, and .mjs modules are supported",
         )
     })?;
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -283,6 +283,7 @@ fn source_type(path: &Path) -> Option<SourceType> {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("ts") => Some(SourceType::ts()),
         Some("tsx") => Some(SourceType::tsx()),
+        Some("js" | "mjs") => Some(SourceType::mjs()),
         _ => None,
     }
 }

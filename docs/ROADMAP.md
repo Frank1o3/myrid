@@ -147,13 +147,46 @@ boundaries. Lazy route loading is now supported while the existing route owner l
 **Status:** Implemented and verified. Benchmark timings are recorded for comparison and are not
 machine-dependent CI thresholds. See [`BENCHMARKING.md`](BENCHMARKING.md) for methods and results.
 
-## Milestone 10 — FastAPI integration and developer ecosystem
+## Milestone 10 — Application toolchain and npm package integration
 
-- Add first-party browser communication wrappers (Fetch, WebSocket, EventSource, Streams) without
-  Axios.
-- Create an independently installable Python FastAPI package with explicit SPA fallback rules and
-  OpenAPI-to-TypeScript generation.
-- Add VS Code commands/snippets/diagnostics, an optional LSP if justified, formatter/linter rules,
-  and release automation.
+**Status:** In progress. The first constrained browser-ESM resolver slice is implemented and
+compiler-tested. It reads the installed `node_modules` tree and does not make a general npm or
+package-manager compatibility claim.
 
-**Exit criteria:** a documented FastAPI example serves the static SPA and its API/WebSocket endpoints without coupling FastAPI to the compiler, with documented developer tooling.
+- [x] Re-audit the committed Milestone 9 checkout, package workspace, CLI, compiler graph, tests,
+  and existing gaps before implementation.
+- [x] Resolve installed browser ESM packages as graph nodes, including exact exports, browser
+  conditions, nested dependencies, static and dynamic imports, package-relative CSS/media, and
+  package-instance-safe output identities.
+- [x] Cover package boundaries, missing/blocked targets, malformed metadata, Node-only imports,
+  ESM/CJS diagnostics, deterministic hashes, workspace links, and emitted static asset paths in
+  compiler integration tests.
+- [x] Document the current package-format and package-manager support matrix.
+- [x] Add a Firefox fixture importing an external package and verify its emitted static JS, lazy
+  CSS, stylesheet media, and manifest URLs resolve and execute under a `/npm/` public base.
+- [ ] Validate real npm/yarn/pnpm installation output and broaden CommonJS diagnostics against
+  representative packages before treating package-manager and format compatibility as stable.
+- [ ] Decide CommonJS support from representative fixtures: either preserve its interop/cycle
+  semantics in native ESM output, or diagnose every unsupported pattern found by the fixture suite.
+- [ ] Provide an application example with `package.json`, lockfile, and a normal install/build
+  workflow.
+- [ ] Add safe `myrid init` and an honest `myrid check` after the dependency contract is stable.
+- [ ] Add `myrid dev`, file watching/rebuild invalidation, and non-rebuilding `myrid preview` as a
+  separate tested development-loop slice.
+- [ ] Preserve Milestones 1–9 and file-size governance.
+
+**Exit criteria:** an installed browser-ESM dependency and its reachable transitive closure build
+into hashed static ESM output with package-boundary/security diagnostics; a documented support
+matrix, project bootstrap/check workflow, reliable dev/preview behavior, browser verification, and
+all required regressions pass. Unsupported module formats must fail with actionable diagnostics.
+
+### Proposed order after Milestone 10
+
+1. Integrate Tailwind v4 into the existing Lightning CSS pipeline.
+2. Add optional `@myrid/client` and `@myrid/realtime` packages with owner-aware cancellation.
+3. Add optional FastAPI and OpenAPI-to-TypeScript/client tooling.
+4. Establish the optional Wasm package contract and local Rust-to-Wasm workflow.
+5. Add editor, testing, devtools, compatibility, and release work when their public contracts are
+   justified.
+
+This order is recorded in [D-024](DECISIONS.md#d-024-package-and-application-toolchain-dependency-order).

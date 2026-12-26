@@ -123,7 +123,7 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
             } else if reference.specifier != RUNTIME_MODULE_ID
                 && reference.specifier != ROUTER_MODULE_ID
             {
-                resolve_local_import(
+                resolve_module_import(
                     &graph.root,
                     path,
                     &reference.specifier,
@@ -143,7 +143,7 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
                 (ROUTER_MODULE_ID.to_owned(), DependencyKind::Module)
             }
             DependencyKind::Module => {
-                let resolved = resolve_local_import(
+                let resolved = resolve_module_import(
                     &graph.root,
                     path,
                     &reference.specifier,
@@ -245,7 +245,7 @@ fn parse_import_references(
         MyridError::config(
             path,
             None,
-            "only project-local .ts and .tsx modules are supported",
+            "only project-local .ts, .tsx, .js, and .mjs modules are supported",
         )
     })?;
     let parsed = Parser::new(&allocator, source, source_type).parse();
@@ -276,6 +276,14 @@ fn parse_import_references(
             source,
             span.start as usize,
             "dynamic imports require a literal string path and no import options",
+        ));
+    }
+    if let Some(span) = restrictions.commonjs {
+        return Err(source_error(
+            path,
+            source,
+            span.start as usize,
+            "CommonJS `require` and `exports` are not supported; use browser ESM imports and exports",
         ));
     }
 
@@ -601,10 +609,25 @@ fn visit_stylesheet(
 struct ModuleRestrictions {
     dynamic_imports: Vec<ImportReference>,
     unsupported_dynamic: Option<Span>,
+    commonjs: Option<Span>,
     has_jsx: bool,
 }
 
 impl<'a> Visit<'a> for ModuleRestrictions {
+    fn visit_call_expression(&mut self, expression: &oxc_ast::ast::CallExpression<'a>) {
+        if is_require_expression(&expression.callee) {
+            self.commonjs.get_or_insert(expression.span);
+        }
+        walk::walk_call_expression(self, expression);
+    }
+
+    fn visit_assignment_expression(&mut self, expression: &oxc_ast::ast::AssignmentExpression<'a>) {
+        if is_commonjs_assignment_target(&expression.left) {
+            self.commonjs.get_or_insert(expression.span);
+        }
+        walk::walk_assignment_expression(self, expression);
+    }
+
     fn visit_import_expression(&mut self, expression: &oxc_ast::ast::ImportExpression<'a>) {
         if expression.options.is_some() || expression.phase.is_some() {
             self.unsupported_dynamic.get_or_insert(expression.span);
@@ -632,6 +655,59 @@ impl<'a> Visit<'a> for ModuleRestrictions {
         self.has_jsx = true;
         walk::walk_jsx_fragment(self, fragment);
     }
+}
+
+fn is_require_expression(expression: &oxc_ast::ast::Expression<'_>) -> bool {
+    match expression {
+        oxc_ast::ast::Expression::Identifier(identifier) => identifier.name == "require",
+        oxc_ast::ast::Expression::StaticMemberExpression(member) => {
+            is_require_expression(&member.object)
+        }
+        _ => false,
+    }
+}
+
+fn is_commonjs_assignment_target(target: &oxc_ast::ast::AssignmentTarget<'_>) -> bool {
+    use oxc_ast::ast::SimpleAssignmentTarget;
+
+    match target.as_simple_assignment_target() {
+        Some(SimpleAssignmentTarget::AssignmentTargetIdentifier(identifier)) => {
+            identifier.name == "exports"
+        }
+        Some(SimpleAssignmentTarget::StaticMemberExpression(member)) => {
+            is_commonjs_static_member(member)
+        }
+        Some(SimpleAssignmentTarget::ComputedMemberExpression(member)) => {
+            is_commonjs_computed_member(member)
+        }
+        _ => false,
+    }
+}
+
+fn is_commonjs_exports_base(expression: &oxc_ast::ast::Expression<'_>) -> bool {
+    use oxc_ast::ast::Expression;
+
+    match expression {
+        Expression::Identifier(identifier) => identifier.name == "exports",
+        Expression::StaticMemberExpression(member) => is_commonjs_static_member(member),
+        Expression::ComputedMemberExpression(member) => is_commonjs_computed_member(member),
+        _ => false,
+    }
+}
+
+fn is_commonjs_static_member(member: &oxc_ast::ast::StaticMemberExpression<'_>) -> bool {
+    let module_exports = member.property.name == "exports"
+        && matches!(&member.object, oxc_ast::ast::Expression::Identifier(identifier) if identifier.name == "module");
+    module_exports || is_commonjs_exports_base(&member.object)
+}
+
+fn is_commonjs_computed_member(member: &oxc_ast::ast::ComputedMemberExpression<'_>) -> bool {
+    let module_exports = matches!(
+        (&member.object, &member.expression),
+        (oxc_ast::ast::Expression::Identifier(identifier), oxc_ast::ast::Expression::StringLiteral(literal))
+            if identifier.name == "module" && literal.value == "exports"
+    );
+    module_exports || is_commonjs_exports_base(&member.object)
 }
 
 fn resolve_local_import(
@@ -729,6 +805,21 @@ fn resolve_local_import(
     ))
 }
 
+fn resolve_module_import(
+    root: &Path,
+    importer: &Path,
+    specifier: &str,
+    span: &Span,
+    source: &str,
+    type_only: bool,
+) -> Result<PathBuf, MyridError> {
+    if specifier.starts_with("./") || specifier.starts_with("../") {
+        resolve_local_import(root, importer, specifier, span, source, type_only)
+    } else {
+        super::npm::resolve_package_import(root, importer, specifier, span, source, type_only)
+    }
+}
+
 fn import_candidates(
     root: &Path,
     base: &Path,
@@ -754,7 +845,9 @@ fn import_candidates(
         Some("js") => vec![
             root.join(base.with_extension("ts")),
             root.join(base.with_extension("tsx")),
+            root.join(base),
         ],
+        Some("mjs") => vec![root.join(base)],
         Some("jsx") => vec![root.join(base.with_extension("tsx"))],
         Some(extension) => {
             return Err(format!(
@@ -765,8 +858,12 @@ fn import_candidates(
             let mut candidates = vec![
                 root.join(base.with_extension("ts")),
                 root.join(base.with_extension("tsx")),
+                root.join(base.with_extension("mjs")),
+                root.join(base.with_extension("js")),
                 root.join(base.join("index.ts")),
                 root.join(base.join("index.tsx")),
+                root.join(base.join("index.mjs")),
+                root.join(base.join("index.js")),
             ];
             if type_only {
                 candidates.insert(2, root.join(base.with_extension("d.ts")));
@@ -782,6 +879,7 @@ fn source_type(path: &Path) -> Option<SourceType> {
     match path.extension().and_then(|extension| extension.to_str()) {
         Some("ts") => Some(SourceType::ts()),
         Some("tsx") => Some(SourceType::tsx()),
+        Some("js" | "mjs") => Some(SourceType::mjs()),
         _ => None,
     }
 }

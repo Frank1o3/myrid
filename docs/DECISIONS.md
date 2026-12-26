@@ -161,14 +161,21 @@ ownership and cleanup are prerequisites for safely adding independently loaded f
 
 **Status: Provisional — Milestone 4 foundation**
 
-Represent each reachable local `.ts` or `.tsx` file as a graph module. Static imports and
-re-exports create edges; `@myrid/runtime` is a separate first-party graph dependency. Milestone 8
-adds the separately emitted `@myrid/router` package as the second explicitly supported first-party
-specifier (D-022). Resolve only relative project paths plus those named specifiers. Extensionless resolution checks `.ts`, `.tsx`,
-`index.ts`, then `index.tsx`; trailing-slash specifiers check only index files; explicit `.js` and
-`.jsx` map to TypeScript source equivalents. Canonical paths must remain inside the project root.
-Do not add npm package resolution. Value-position imports of type-only symbols without the `type`
-keyword remain graph edges until export-level analysis is added.
+Represent each reachable source module as a graph node. Static imports and re-exports create edges;
+`@myrid/runtime` and `@myrid/router` remain explicit first-party graph dependencies (D-022).
+Project-local resolution checks `.ts`, `.tsx`, `.mjs`, and `.js` candidates where appropriate;
+explicit `.js` and `.jsx` project specifiers map to TypeScript source equivalents first. Canonical
+paths must remain inside the project root. Value-position imports of type-only symbols without the
+`type` keyword remain graph edges until export-level analysis is added.
+
+The initial Milestone 4 boundary resolved only relative paths and named first-party modules.
+Milestone 10 decision D-024 extends that boundary with constrained installed browser-ESM package
+resolution. This first slice uses exact `exports` keys and `browser`/`import`/`default` conditions,
+then (only without `exports`) the root fields `browser` string, `module`, `main`, and `index.mjs` in
+that order. It preserves package.json condition order, nested `node_modules`, canonical package
+identity, root containment, and native ESM output. Unsupported package formats fail explicitly;
+this is not general npm compatibility. The currently tested support matrix is documented in the
+README.
 
 Emit one ordinary browser ES module for each reachable source file and preserve import/export
 boundaries, including valid cycles. Do not create a concatenated module format or execute modules
@@ -298,6 +305,27 @@ module's stylesheet closure by walking its static `dependencies`, collecting eac
 `stylesheets`, and following stylesheet `imports`. Do not serialize a second transitive lazy
 stylesheet closure. Version 3 manifests do not record direct module-to-global-stylesheet edges;
 consumers must accept schema version 4 to rely on these associations.
+
+## D-024: Package and application-toolchain dependency order
+
+**Status: Settled for Milestone 10 sequencing; implementation details remain provisional**
+
+General browser-package resolution is a prerequisite for a useful application bootstrap: generated
+projects need a normal installable dependency and builds need to include only its reachable browser
+module closure. Project initialization and checking should follow once that package graph has a
+stable support contract. A development server, watching, and preview depend on both build output and
+project conventions, so they follow the initial bootstrap/check slice.
+
+Milestone 10 therefore prioritizes package resolution, application dependency documentation and
+example coverage, then `init`/`check`, then `dev`/watch/preview. It does not include Tailwind,
+browser networking packages, FastAPI/OpenAPI integration, or Wasm tooling. The proposed later order
+is Tailwind on the existing CSS pipeline; optional client and realtime packages; optional FastAPI
+and OpenAPI tooling; then Wasm package/build integration and editor/release tooling as justified.
+
+The compiler consumes the already-installed dependency tree and never contacts a package registry.
+The first package format contract is deliberately narrow and must be documented and tested before
+general npm compatibility is claimed. Existing first-party package manifests remain private; public
+publication policy is a separate maintainer decision.
 
 ## Open questions to resolve with working examples
 

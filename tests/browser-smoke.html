@@ -703,7 +703,52 @@
         history.replaceState(history.state, "", "/");
         assert(appModule.router.navigate("/"), "failed to restore the primary smoke route");
 
-        result.textContent = "PASS: ownership, static and lazy routing, async navigation races, multi-view lifecycle, route cleanup, styles, composition, mount/unmount, and reactive DOM";
+        const npmEntry = new URLSearchParams(location.search).get("npmEntry");
+        if (npmEntry) {
+          mountedApp.dispose();
+          const npmRoot = new URL("/npm/", location.href);
+          const npmManifestResponse = await fetch(new URL("manifest.json", npmRoot));
+          assert(npmManifestResponse.ok, "npm fixture manifest was not served from its public base");
+          const npmManifest = await npmManifestResponse.json();
+          for (const file of npmManifest.entrypoints.app.stylesheets) {
+            const link = document.createElement("link");
+            link.rel = "stylesheet";
+            link.href = new URL(file, location.origin);
+            await new Promise((resolve, reject) => {
+              link.addEventListener("load", resolve, { once: true });
+              link.addEventListener("error", () => reject(new Error(`npm fixture stylesheet failed: ${link.href}`)), { once: true });
+              document.head.append(link);
+            });
+          }
+          const npmModule = await import(new URL(npmEntry, location.origin));
+          const packageResult = document.querySelector("#package-result");
+          assert(packageResult?.textContent === "browser:nested-cycle",
+            "installed npm package did not render through its browser export and transitive dependency");
+          assert(getComputedStyle(packageResult).backgroundImage.includes("texture."),
+            "npm package stylesheet did not apply its package-relative media URL");
+          const coreStylesheet = npmManifest.stylesheets.find((stylesheet) =>
+            stylesheet.id === "node_modules/@scope/core/core.css");
+          assert(coreStylesheet?.assets.length === 1, "npm package media asset was absent from the manifest");
+          const mediaResponse = await fetch(new URL(coreStylesheet.assets[0].file, location.origin));
+          assert(mediaResponse.ok, "npm package media URL did not resolve from static output");
+
+          const lazyRecord = npmManifest.modules.find((module) =>
+            module.id === "node_modules/@scope/core/lazy.mjs");
+          assert(lazyRecord, "npm package lazy module was absent from the manifest");
+          const lazyModule = await npmModule.load();
+          assert(lazyModule.lazyValue === "nested", "dynamic npm package import did not execute");
+          const lazyStylesheet = npmManifest.stylesheets.find((stylesheet) =>
+            stylesheet.id === "node_modules/@scope/core/lazy.css");
+          assert(lazyStylesheet, "lazy npm package stylesheet was absent from the manifest");
+          assert([...document.querySelectorAll('link[rel="stylesheet"]')]
+            .some((link) => link.href === new URL(lazyStylesheet.file, location.origin).href),
+          "dynamic npm module stylesheet was not loaded");
+          assert((await fetch(new URL(lazyRecord.file, location.origin))).ok,
+            "dynamic npm module URL did not resolve from static output");
+          npmModule.default.dispose();
+        }
+
+        result.textContent = "PASS: runtime, router, lazy races, and installed npm ESM/CSS/media delivery";
         void fetch("/__myrid-smoke-result?value=PASS", { cache: "no-store" }).catch(() => {});
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;

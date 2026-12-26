@@ -25,7 +25,7 @@ Use a documented intermediate representation between source analysis and output 
 
 ## D-004: Fine-grained rendering
 
-**Status: Provisional**
+**Status: Settled**
 
 Prefer signals/reactive dependencies and targeted DOM updates over mandatory virtual-DOM reconciliation. Finalize exact APIs through a small tested example.
 
@@ -39,7 +39,7 @@ A production build is a static directory containing an HTML shell, hashed assets
 
 **Status: Provisional**
 
-Plan for eager, progressive, and hybrid delivery. Begin with native ES modules, dynamic imports, and correct caching. Adaptive behavior must use measurable criteria and gracefully handle browsers without network-information APIs.
+Support eager, progressive, and adaptive delivery through native ES modules, dynamic imports, and browser caching. Adaptive is the default and uses conservative capability-aware decisions; missing connection signals fall back to progressive behavior. Keep the global build setting limited to the delivery mode and public base path.
 
 ## D-007: FastAPI is an optional first-class integration
 

@@ -13,7 +13,9 @@ use crate::{
         SourceModule, build_graph,
     },
     hash::{hex_encode, sha256},
-    module::{compile_typescript_module, rewrite_import_specifiers},
+    module::{
+        compile_typescript_module, rewrite_dynamic_imports_with_styles, rewrite_import_specifiers,
+    },
     tsx::compile_tsx_with_imports,
 };
 use serde::Serialize;
@@ -44,6 +46,8 @@ pub struct BuildReport {
 #[derive(Serialize)]
 struct Manifest {
     schema_version: u32,
+    base: String,
+    delivery: String,
     entrypoints: BTreeMap<String, ManifestEntry>,
     modules: Vec<ManifestModule>,
     stylesheets: Vec<ManifestStylesheet>,
@@ -64,6 +68,7 @@ struct ManifestModule {
     file: String,
     sha256: String,
     dependencies: Vec<String>,
+    dynamic_dependencies: Vec<String>,
     reexports: Vec<String>,
     entrypoints: Vec<String>,
     shared: bool,
@@ -143,6 +148,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         };
         templates.insert(id.clone(), javascript);
     }
+    rewrite_lazy_styles(&graph, &css_build, &project.base, &mut templates)?;
 
     let has_runtime = graph
         .modules
@@ -158,6 +164,34 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
     for id in templates.keys() {
         let hash = hashes.get(id).expect("every module has a content hash");
         asset_paths.insert(id.clone(), module_asset_path(id, hash, &graph));
+    }
+
+    if let Some(app_id) = graph.entrypoints.get("app") {
+        let (lazy_modules, lazy_stylesheets) =
+            lazy_preload_assets(&graph, app_id, &css_build, &asset_paths, &project.base);
+        if !lazy_modules.is_empty() || !lazy_stylesheets.is_empty() {
+            let mode = match project.delivery {
+                crate::config::DeliveryMode::Adaptive => "adaptive",
+                crate::config::DeliveryMode::Eager => "eager",
+                crate::config::DeliveryMode::Progressive => "progressive",
+            };
+            let preload_call = format!(
+                "\nimport {{ scheduleModulePreloads as __myridScheduleModulePreloads }} from \"{RUNTIME_PLACEHOLDER}\";\n__myridScheduleModulePreloads({},{},\"{mode}\");\n",
+                serde_json::to_string(&lazy_modules).expect("serialize lazy module URLs"),
+                serde_json::to_string(&lazy_stylesheets).expect("serialize lazy stylesheet URLs"),
+            );
+            templates
+                .get_mut(app_id)
+                .expect("app module template exists")
+                .push_str(&preload_call);
+            let app_hash = sha256(
+                templates
+                    .get(app_id)
+                    .expect("app template exists")
+                    .as_bytes(),
+            );
+            asset_paths.insert(app_id.clone(), module_asset_path(app_id, &app_hash, &graph));
+        }
     }
 
     let mut generated = BTreeMap::new();
@@ -230,10 +264,13 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
             name.clone(),
             ManifestEntry {
                 module: id.clone(),
-                file: asset_url(asset_paths.get(id).expect("entry point has an asset path")),
+                file: asset_url(
+                    asset_paths.get(id).expect("entry point has an asset path"),
+                    &project.base,
+                ),
                 stylesheets: entrypoint_stylesheets[name]
                     .iter()
-                    .map(|style_id| asset_url(&css_build.stylesheets[style_id].file))
+                    .map(|style_id| asset_url(&css_build.stylesheets[style_id].file, &project.base))
                     .collect(),
             },
         );
@@ -250,7 +287,15 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         let dependencies = module
             .dependencies
             .iter()
-            .filter(|edge| edge.kind != DependencyKind::GlobalStylesheet)
+            .filter(|edge| edge.kind != DependencyKind::GlobalStylesheet && !edge.dynamic)
+            .map(|edge| edge.target.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        let dynamic_dependencies = module
+            .dependencies
+            .iter()
+            .filter(|edge| edge.dynamic)
             .map(|edge| edge.target.clone())
             .collect::<BTreeSet<_>>()
             .into_iter()
@@ -265,9 +310,10 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
             .collect();
         manifest_modules.push(ManifestModule {
             id: id.clone(),
-            file: asset_url(file),
+            file: asset_url(file, &project.base),
             sha256: sha256(javascript.as_bytes()),
             dependencies,
+            dynamic_dependencies,
             reexports,
             shared: entrypoints.len() > 1,
             entrypoints,
@@ -296,7 +342,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         .iter()
         .map(|(id, stylesheet)| ManifestStylesheet {
             id: id.clone(),
-            file: asset_url(&stylesheet.file),
+            file: asset_url(&stylesheet.file, &project.base),
             sha256: stylesheet.sha256.clone(),
             is_module: stylesheet.is_module,
             imports: stylesheet.imports.clone(),
@@ -305,7 +351,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
                 .iter()
                 .map(|asset| ManifestCssAsset {
                     source: asset.source.clone(),
-                    file: asset_url(&asset.file),
+                    file: asset_url(&asset.file, &project.base),
                     sha256: asset.sha256.clone(),
                 })
                 .collect(),
@@ -322,6 +368,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
                 asset_paths
                     .get(RUNTIME_MODULE_ID)
                     .expect("runtime has an asset path"),
+                &project.base,
             ),
             sha256: sha256(javascript.as_bytes()),
         })
@@ -329,7 +376,14 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         None
     };
     let manifest = Manifest {
-        schema_version: 2,
+        schema_version: 3,
+        base: project.base.clone(),
+        delivery: match project.delivery {
+            crate::config::DeliveryMode::Adaptive => "adaptive",
+            crate::config::DeliveryMode::Eager => "eager",
+            crate::config::DeliveryMode::Progressive => "progressive",
+        }
+        .to_owned(),
         entrypoints: manifest_entrypoints,
         modules: manifest_modules,
         stylesheets: manifest_stylesheets,
@@ -352,11 +406,14 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         .get("app")
         .into_iter()
         .flatten()
-        .map(|id| asset_url(&css_build.stylesheets[id].file))
+        .map(|id| asset_url(&css_build.stylesheets[id].file, &project.base))
         .collect::<Vec<_>>();
     fs::write(
         &html_path,
-        index_html(&asset_url(&primary_asset), &primary_stylesheets),
+        index_html(
+            &asset_url(&primary_asset, &project.base),
+            &primary_stylesheets,
+        ),
     )
     .map_err(|error| MyridError::io(&html_path, error))?;
 
@@ -415,6 +472,107 @@ fn module_dependencies<'a>(graph: &'a ProjectGraph, id: &str) -> Vec<&'a String>
         .collect()
 }
 
+fn static_module_dependencies<'a>(graph: &'a ProjectGraph, id: &str) -> Vec<&'a String> {
+    graph
+        .modules
+        .get(id)
+        .into_iter()
+        .flat_map(|module| &module.dependencies)
+        .filter(|dependency| dependency.kind == DependencyKind::Module && !dependency.dynamic)
+        .map(|dependency| &dependency.target)
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn rewrite_lazy_styles(
+    graph: &ProjectGraph,
+    css_build: &css::CssBuild,
+    base: &str,
+    templates: &mut BTreeMap<String, String>,
+) -> Result<(), MyridError> {
+    for (id, module) in &graph.modules {
+        let mut styles_by_import = BTreeMap::new();
+        for edge in module.dependencies.iter().filter(|edge| edge.dynamic) {
+            let styles = collect_entrypoint_stylesheets(graph, &edge.target)
+                .into_iter()
+                .filter_map(|style_id| css_build.stylesheets.get(&style_id))
+                .map(|style| format!("/{}", asset_url(&style.file, base)))
+                .collect::<Vec<_>>();
+            if !styles.is_empty() {
+                styles_by_import.insert(import_placeholder(&edge.target), styles);
+            }
+        }
+        if styles_by_import.is_empty() {
+            continue;
+        }
+        let source_path = graph.modules.get(id).expect("module exists").path.as_path();
+        let template = templates.get(id).expect("module template exists");
+        let rewritten =
+            rewrite_dynamic_imports_with_styles(source_path, template, &styles_by_import)?;
+        templates.insert(id.clone(), rewritten);
+    }
+    Ok(())
+}
+
+fn lazy_preload_assets(
+    graph: &ProjectGraph,
+    app_id: &str,
+    css_build: &css::CssBuild,
+    asset_paths: &BTreeMap<String, PathBuf>,
+    base: &str,
+) -> (Vec<String>, Vec<String>) {
+    let mut lazy_roots = BTreeSet::new();
+    let mut static_pending = vec![app_id.to_owned()];
+    let mut visited = BTreeSet::new();
+    while let Some(id) = static_pending.pop() {
+        if !visited.insert(id.clone()) {
+            continue;
+        }
+        if let Some(module) = graph.modules.get(&id) {
+            for edge in &module.dependencies {
+                if edge.dynamic && edge.kind == DependencyKind::Module {
+                    lazy_roots.insert(edge.target.clone());
+                } else if !edge.dynamic && edge.kind == DependencyKind::Module {
+                    static_pending.push(edge.target.clone());
+                }
+            }
+        }
+    }
+    let mut modules = BTreeSet::new();
+    let mut styles = BTreeSet::new();
+    let mut pending = lazy_roots.into_iter().collect::<Vec<_>>();
+    while let Some(id) = pending.pop() {
+        if !modules.insert(id.clone()) {
+            continue;
+        }
+        if let Some(module) = graph.modules.get(&id) {
+            for edge in module.dependencies.iter().filter(|edge| !edge.dynamic) {
+                match edge.kind {
+                    DependencyKind::Module => pending.push(edge.target.clone()),
+                    DependencyKind::GlobalStylesheet | DependencyKind::CssModule => {
+                        styles.insert(edge.target.clone());
+                    }
+                }
+            }
+        }
+    }
+    let module_urls = modules
+        .iter()
+        .filter(|id| id.as_str() != RUNTIME_MODULE_ID)
+        .filter_map(|id| asset_paths.get(id))
+        .map(|path| format!("/{}", asset_url(path, base)))
+        .collect::<Vec<_>>();
+    (
+        module_urls,
+        styles
+            .into_iter()
+            .filter_map(|id| css_build.stylesheets.get(&id))
+            .map(|style| format!("/{}", asset_url(&style.file, base)))
+            .collect(),
+    )
+}
+
 fn collect_entrypoint_stylesheets(graph: &ProjectGraph, entry_id: &str) -> Vec<String> {
     let mut stylesheets = Vec::new();
     let mut seen_stylesheets = BTreeSet::new();
@@ -431,6 +589,7 @@ fn collect_entrypoint_stylesheets(graph: &ProjectGraph, entry_id: &str) -> Vec<S
                         module
                             .dependencies
                             .iter()
+                            .filter(|edge| !edge.dynamic)
                             .rev()
                             .map(|edge| (edge.kind, edge.target.clone())),
                     );
@@ -671,7 +830,7 @@ fn module_entrypoints(graph: &ProjectGraph) -> BTreeMap<String, Vec<String>> {
                     .or_insert_with(Vec::new)
                     .push(entry_name.clone());
             }
-            pending.extend(module_dependencies(graph, &id).into_iter().cloned());
+            pending.extend(static_module_dependencies(graph, &id).into_iter().cloned());
         }
     }
     for entries in result.values_mut() {
@@ -755,12 +914,16 @@ fn relative_asset_url(from: &Path, to: &Path) -> String {
     }
 }
 
-fn asset_url(path: &Path) -> String {
-    path.components()
-        .filter_map(component_to_string)
-        .map(|part| encode_url_component(&part))
-        .collect::<Vec<_>>()
-        .join("/")
+fn asset_url(path: &Path, base: &str) -> String {
+    format!(
+        "{}{}",
+        base.trim_start_matches('/'),
+        path.components()
+            .filter_map(component_to_string)
+            .map(|part| encode_url_component(&part))
+            .collect::<Vec<_>>()
+            .join("/")
+    )
 }
 
 fn component_to_string(component: Component<'_>) -> Option<String> {

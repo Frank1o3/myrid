@@ -41,6 +41,7 @@ pub(crate) struct DependencyEdge {
     pub(crate) is_reexport: bool,
     pub(crate) is_compiler_generated: bool,
     pub(crate) kind: DependencyKind,
+    pub(crate) dynamic: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -57,6 +58,7 @@ struct ImportReference {
     is_reexport: bool,
     type_only: bool,
     kind: DependencyKind,
+    dynamic: bool,
 }
 
 /// Build the reachable module graph for a discovered project.
@@ -187,18 +189,21 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
             is_reexport: reference.is_reexport,
             is_compiler_generated: false,
             kind,
+            dynamic: reference.dynamic,
         });
     }
 
     let is_app_tsx = graph.entrypoints.get("app") == Some(&id)
         && path.extension().is_some_and(|extension| extension == "tsx");
-    if is_app_tsx || has_jsx {
+    let has_dynamic_import = dependencies.iter().any(|edge| edge.dynamic);
+    if is_app_tsx || has_jsx || has_dynamic_import {
         dependencies.push(DependencyEdge {
             specifier: RUNTIME_MODULE_ID.to_owned(),
             target: RUNTIME_MODULE_ID.to_owned(),
             is_reexport: false,
             is_compiler_generated: true,
             kind: DependencyKind::Module,
+            dynamic: false,
         });
     }
 
@@ -223,6 +228,7 @@ fn visit_router_module(graph: &mut ProjectGraph) {
                 is_reexport: false,
                 is_compiler_generated: false,
                 kind: DependencyKind::Module,
+                dynamic: false,
             }],
             has_jsx: false,
             is_css_module: false,
@@ -264,12 +270,12 @@ fn parse_import_references(
 
     let mut restrictions = ModuleRestrictions::default();
     restrictions.visit_program(&parsed.program);
-    if let Some(span) = restrictions.dynamic_import {
+    if let Some(span) = restrictions.unsupported_dynamic {
         return Err(source_error(
             path,
             source,
             span.start as usize,
-            "dynamic imports are not part of the static module graph yet",
+            "dynamic imports require a literal string path and no import options",
         ));
     }
 
@@ -307,6 +313,7 @@ fn parse_import_references(
                         is_reexport: false,
                         type_only,
                         kind,
+                        dynamic: false,
                     });
                 } else {
                     references.push(ImportReference {
@@ -315,6 +322,7 @@ fn parse_import_references(
                         is_reexport: false,
                         type_only: true,
                         kind: DependencyKind::Module,
+                        dynamic: false,
                     });
                 }
             }
@@ -339,6 +347,7 @@ fn parse_import_references(
                             .iter()
                             .all(|specifier| specifier.export_kind == ImportOrExportKind::Type),
                     kind: DependencyKind::Module,
+                    dynamic: false,
                 });
             }
             Statement::ExportAllDeclaration(export)
@@ -358,6 +367,7 @@ fn parse_import_references(
                     is_reexport: true,
                     type_only: false,
                     kind: DependencyKind::Module,
+                    dynamic: false,
                 });
             }
             Statement::ExportFromDeclaration(export) => {
@@ -367,6 +377,7 @@ fn parse_import_references(
                     is_reexport: true,
                     type_only: true,
                     kind: DependencyKind::Module,
+                    dynamic: false,
                 });
             }
             Statement::ExportAllDeclaration(export) => {
@@ -376,6 +387,7 @@ fn parse_import_references(
                     is_reexport: true,
                     type_only: true,
                     kind: DependencyKind::Module,
+                    dynamic: false,
                 });
             }
             Statement::TSImportEqualsDeclaration(declaration) => {
@@ -405,6 +417,7 @@ fn parse_import_references(
             _ => {}
         }
     }
+    references.extend(restrictions.dynamic_imports);
     Ok((references, restrictions.has_jsx))
 }
 
@@ -586,13 +599,27 @@ fn visit_stylesheet(
 
 #[derive(Default)]
 struct ModuleRestrictions {
-    dynamic_import: Option<Span>,
+    dynamic_imports: Vec<ImportReference>,
+    unsupported_dynamic: Option<Span>,
     has_jsx: bool,
 }
 
 impl<'a> Visit<'a> for ModuleRestrictions {
     fn visit_import_expression(&mut self, expression: &oxc_ast::ast::ImportExpression<'a>) {
-        self.dynamic_import.get_or_insert(expression.span);
+        if expression.options.is_some() || expression.phase.is_some() {
+            self.unsupported_dynamic.get_or_insert(expression.span);
+        } else if let oxc_ast::ast::Expression::StringLiteral(literal) = &expression.source {
+            self.dynamic_imports.push(ImportReference {
+                specifier: literal.value.display().to_string(),
+                span: literal.span,
+                is_reexport: false,
+                type_only: false,
+                kind: DependencyKind::Module,
+                dynamic: true,
+            });
+        } else {
+            self.unsupported_dynamic.get_or_insert(expression.span);
+        }
         walk::walk_import_expression(self, expression);
     }
 

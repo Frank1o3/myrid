@@ -167,7 +167,7 @@
         const manifestResponse = await fetch(new URL("manifest.json", buildRoot));
         assert(manifestResponse.ok, "generated manifest was not served");
         const manifest = await manifestResponse.json();
-        assert(manifest.schema_version === 2, "generated manifest did not use CSS schema version 2");
+        assert(manifest.schema_version === 3, "generated manifest did not use delivery schema version 3");
         assert(manifest.entrypoints.app.stylesheets.length >= 3, "app stylesheet dependencies were not recorded");
         for (const file of manifest.entrypoints.app.stylesheets) {
           const link = document.createElement("link");
@@ -181,6 +181,18 @@
         }
         const appModule = await import(new URL(manifest.entrypoints.app.file, buildRoot));
         const mountedApp = appModule.default;
+        const dashboardRecord = manifest.modules.find((module) => module.id === "src/pages/Dashboard.tsx");
+        assert(dashboardRecord?.dynamic_dependencies.length === 0, "lazy module manifest entry was malformed");
+        const dashboardUrl = new URL(dashboardRecord.file, buildRoot).href;
+        const dashboardStylesheet = manifest.stylesheets.find((stylesheet) =>
+          stylesheet.id === "src/pages/Dashboard.module.css");
+        assert(dashboardStylesheet, "lazy route stylesheet was not recorded");
+        assert(!manifest.entrypoints.app.stylesheets.includes(dashboardStylesheet.file),
+          "lazy route stylesheet was included in initial HTML styles");
+        if (!navigator.connection) {
+          assert(!performance.getEntriesByName(dashboardUrl).length,
+            "adaptive fallback fetched an unused lazy route without connection information");
+        }
         assert(appModule.router.navigate("/"), "programmatic navigation to the root route failed");
         const appShell = document.querySelector("main.page");
         const countElement = document.querySelector("#count");
@@ -253,6 +265,24 @@
         assert(document.querySelector("#route-not-found")?.textContent === "No Myrid route for /unknown-page",
           "custom not-found component did not render");
         assert(appModule.router.navigate("/"), "return from not-found route failed");
+        const beforeLazyRoute = document.querySelector("#count");
+        const lazyNavigation = appModule.router.navigate("/dashboard");
+        assert(lazyNavigation instanceof Promise, "lazy navigation did not return a promise");
+        assert(document.querySelector("#count") === beforeLazyRoute, "lazy navigation hid the active route while loading");
+        assert(appModule.router.navigate("/"), "newer synchronous navigation failed");
+        assert(await lazyNavigation === false, "stale lazy navigation replaced a newer route");
+        assert(document.querySelector("#count") === beforeLazyRoute, "stale lazy navigation replaced active DOM");
+        assert(await appModule.router.navigate("/dashboard"), "lazy dashboard navigation failed");
+        assert(document.querySelector("#lazy-dashboard")?.textContent === "Lazy dashboard", "lazy component did not render");
+        assert(getComputedStyle(document.querySelector("#lazy-dashboard")).color === "rgb(10, 20, 30)",
+          "lazy stylesheet was not active before route content appeared");
+        assert(performance.getEntriesByName(dashboardUrl).length > 0, "lazy route import did not request its module");
+        assert(appModule.router.current().path === "/dashboard", "lazy navigation did not update route location");
+        const lazyFailureUrl = location.href;
+        assert(await appModule.router.navigate("/lazy-failure") === false, "failed lazy load reported success");
+        assert(location.href === lazyFailureUrl, "failed lazy navigation changed the browser URL");
+        assert(document.querySelector("#lazy-dashboard") !== null, "failed lazy navigation removed the active route");
+        assert(appModule.router.navigate("/"), "return from lazy route failed");
         const userLink = document.querySelector("#route-user-link");
         assert(userLink instanceof HTMLAnchorElement && userLink.href.endsWith("/users/42?tab=profile#bio"),
           "router link did not expose a real resolved href");
@@ -560,9 +590,11 @@
         assert(arraySlotClicks === 1 && arraySlotCleanups === 1, "array child owner was not disposed");
         arrayHandle.dispose();
 
-        result.textContent = "PASS: ownership, route matching/navigation, route cleanup, static styles, composition, mount/unmount, and reactive DOM";
+        result.textContent = "PASS: ownership, static and lazy routing, navigation races, route cleanup, styles, composition, mount/unmount, and reactive DOM";
+        void fetch("/__myrid-smoke-result?value=PASS", { cache: "no-store" }).catch(() => {});
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;
+        void fetch(`/__myrid-smoke-result?value=${encodeURIComponent(String(error))}`, { cache: "no-store" }).catch(() => {});
         console.error(error);
       }
     </script>

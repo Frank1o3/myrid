@@ -1,10 +1,10 @@
-import { createChildren as __myridCreateChildren, insert as __myridInsert, listen as __myridListen, mount as __myridMount, renderComponent as __myridRenderComponent } from "./runtime.1bafa672fe0986b7664addae0d58e643ed2e1f3389ee01400a5e968fe49907fd.js";
+import { createChildren as __myridCreateChildren, insert as __myridInsert, listen as __myridListen, mount as __myridMount, renderComponent as __myridRenderComponent } from "./runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js";
 
-import { onCleanup, signal } from "./runtime.1bafa672fe0986b7664addae0d58e643ed2e1f3389ee01400a5e968fe49907fd.js";
-import { createRouter, Link, RouterView } from "./router.10ed095fa392b0ea7cabc2f5100a09c84e935b3da3af85e6baa171ed3c77b5ee.js";
-import Button from "./modules/src/components/Button.tsx.a93007123a5dd85c1fa1291c3918b8ed38f492d6e71ced2c55b7e3d0d9a37fb7.js";
-import { Card } from "./modules/src/components/Card.tsx.2eb37f7b789ec83e7fd4ed9e4a9b54914c946940ea5b43231978d0dbd4f25b8a.js";
-import { CounterReadout } from "./modules/src/components/CounterReadout.tsx.0799aa58b2d21df7777c077a140fbe43394982373d235d857e2fac41862b9ec5.js";
+import { onCleanup, signal } from "./runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js";
+import { createRouter, Link, RouterView } from "./router.d840ee8b08733b9c2a30ed8fb1a15c3cc636f88fd3c0fef15137266344025edc.js";
+import Button from "./modules/src/components/Button.tsx.bf62326fb6d0f3ccc6c20f781ca085d29379882034535e9413c067ad78b72828.js";
+import { Card } from "./modules/src/components/Card.tsx.73199c60689c20c08976edfadff0573a0eadc66ed3edbead83e949a7585c40fd.js";
+import { CounterReadout } from "./modules/src/components/CounterReadout.tsx.073c92b5e74afb4fcd07726cd7b86be6af5dd03ca595896d745f8c0d5234861b.js";
 const __myridDocument = document;
 let routeCleanupCount = 0;
 let lastRouterError = "";
@@ -110,6 +110,10 @@ export function App() {
 		{
 			path: "/connected-node",
 			component: ConnectedNodePage
+		},
+		{
+			path: "/dashboard",
+			load: () => import("./modules/src/pages/Dashboard.tsx.df8c0c79741c25fb9f5d8d6764115f0a9fc91cf4191a124132e977cafa7e007c.js").then((module) => module.Dashboard)
 		}
 	], {
 		notFound: MissingPage,
@@ -148,21 +152,31 @@ export function App() {
 		});
 		__myrid_element18.appendChild(__myrid_component22);
 		const __myrid_component25 = __myridRenderComponent(Link, {
-			id: "route-missing-link",
+			id: "route-dashboard-link",
 			router: appRouter,
-			to: "/does-not-exist",
+			to: "/dashboard",
 			children: __myridCreateChildren((__myrid_parent26) => {
-				const __myrid_text27 = __myridDocument.createTextNode("Unknown route");
+				const __myrid_text27 = __myridDocument.createTextNode("Dashboard");
 				__myrid_parent26.appendChild(__myrid_text27);
 			})
 		});
 		__myrid_element18.appendChild(__myrid_component25);
+		const __myrid_component28 = __myridRenderComponent(Link, {
+			id: "route-missing-link",
+			router: appRouter,
+			to: "/does-not-exist",
+			children: __myridCreateChildren((__myrid_parent29) => {
+				const __myrid_text30 = __myridDocument.createTextNode("Unknown route");
+				__myrid_parent29.appendChild(__myrid_text30);
+			})
+		});
+		__myrid_element18.appendChild(__myrid_component28);
 		__myrid_element15.appendChild(__myrid_element18);
-		const __myrid_component28 = __myridRenderComponent(RouterView, {
+		const __myrid_component31 = __myridRenderComponent(RouterView, {
 			id: "route-view",
 			router: appRouter
 		});
-		__myrid_element15.appendChild(__myrid_component28);
+		__myrid_element15.appendChild(__myrid_component31);
 		return __myrid_element15;
 	})();
 }
@@ -171,3 +185,6 @@ return __myridMount(App, __myridTarget);
 }
 export { __myridMountApp as mountApp };
 export default __myridMountApp();
+
+import { scheduleModulePreloads as __myridScheduleModulePreloads } from "./runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js";
+__myridScheduleModulePreloads(["/assets/runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js","/assets/modules/src/pages/Dashboard.tsx.df8c0c79741c25fb9f5d8d6764115f0a9fc91cf4191a124132e977cafa7e007c.js"],[],"adaptive");

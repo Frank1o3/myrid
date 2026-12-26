@@ -2,6 +2,86 @@
 
 /** @typedef {() => void} Cleanup */
 
+/** @typedef {"adaptive" | "eager" | "progressive"} DeliveryMode */
+/** @typedef {{effectiveType?: string, rtt?: number, downlink?: number, saveData?: boolean}} NetworkInformation */
+
+/** @type {Set<string>} */
+const preloadedResources = new Set();
+/** @type {Map<string, Promise<void>>} */
+const stylesheetLoads = new Map();
+
+/**
+ * @param {DeliveryMode} mode
+ * @param {{online?: boolean, connection?: NetworkInformation}} [environment]
+ */
+export function shouldPreloadModules(mode, environment) {
+  if (mode === "eager") return true;
+  if (mode === "progressive") return false;
+  const browserNavigator = /** @type {Navigator & {connection?: NetworkInformation}} */ (
+    typeof navigator === "undefined" ? {} : navigator
+  );
+  const online = environment?.online ?? browserNavigator.onLine;
+  const connection = environment?.connection ?? browserNavigator.connection;
+  if (online === false || connection?.saveData === true || connection === undefined) return false;
+  if (connection.effectiveType === "slow-2g" || connection.effectiveType === "2g") return false;
+  if ((connection.rtt ?? 0) > 500 || (connection.downlink ?? 10) < 1.5) return false;
+  return true;
+}
+
+/**
+ * Schedule native browser preloads without evaluating application modules.
+ * @param {readonly string[]} modules
+ * @param {readonly string[]} stylesheets
+ * @param {DeliveryMode} [mode]
+ * @param {{online?: boolean, connection?: NetworkInformation}} [environment]
+ */
+export function scheduleModulePreloads(modules, stylesheets, mode = "adaptive", environment) {
+  if (typeof document === "undefined" || !shouldPreloadModules(mode, environment)) return;
+  const schedule = () => {
+    for (const [href, relation] of [
+      ...modules.map((href) => [href, "modulepreload"]),
+      ...stylesheets.map((href) => [href, "style"]),
+    ]) {
+      if (preloadedResources.has(href)) continue;
+      preloadedResources.add(href);
+      const link = document.createElement("link");
+      link.rel = relation === "style" ? "preload" : "modulepreload";
+      if (relation === "style") link.as = "style";
+      link.href = href;
+      document.head.append(link);
+    }
+  };
+  if (typeof requestIdleCallback === "function") requestIdleCallback(schedule, { timeout: 2000 });
+  else setTimeout(schedule, 0);
+}
+
+/** @template T @param {readonly string[]} stylesheets @param {() => Promise<T>} loadModule @returns {Promise<T>} */
+export function loadModuleWithStyles(stylesheets, loadModule) {
+  const stylePromise = Promise.all(stylesheets.map(loadStylesheet));
+  const modulePromise = loadModule();
+  return Promise.all([stylePromise, modulePromise]).then(([, module]) => module);
+}
+
+/** @param {string} href @returns {Promise<void>} */
+function loadStylesheet(href) {
+  const existing = /** @type {HTMLLinkElement[]} */ ([...document.querySelectorAll('link[rel="stylesheet"]')])
+    .find((link) => link.href === new URL(href, document.baseURI).href);
+  if (existing?.sheet !== null && existing?.sheet !== undefined) return Promise.resolve();
+  const cached = stylesheetLoads.get(href);
+  if (cached !== undefined) return cached;
+  /** @type {Promise<void>} */
+  const promise = new Promise((resolve, reject) => {
+    const link = document.createElement("link");
+    link.rel = "stylesheet";
+    link.href = href;
+    link.addEventListener("load", () => resolve(), { once: true });
+    link.addEventListener("error", () => reject(new Error(`Myrid could not load stylesheet '${href}'.`)), { once: true });
+    document.head.append(link);
+  });
+  stylesheetLoads.set(href, promise);
+  return promise;
+}
+
 /** @typedef {OwnerScopeState | EffectObserver} OwnerNode */
 
 /**

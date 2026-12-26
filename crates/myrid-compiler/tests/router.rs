@@ -58,7 +58,7 @@ fn emits_one_hashed_router_module_with_native_runtime_dependency() {
     build_project(&project.0).expect("build project importing the first-party router");
     let manifest = project.manifest();
     assert_eq!(
-        manifest["schema_version"], 2,
+        manifest["schema_version"], 3,
         "router must not require a manifest schema change"
     );
 

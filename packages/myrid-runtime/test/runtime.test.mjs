@@ -9,7 +9,78 @@ import {
   onCleanup,
   renderComponent,
   signal,
+  shouldPreloadModules,
+  scheduleModulePreloads,
+  loadModuleWithStyles,
 } from "../src/index.js";
+
+test("adaptive delivery uses conservative network and data-saving decisions", () => {
+  assert.equal(shouldPreloadModules("eager", { online: false }), true);
+  assert.equal(shouldPreloadModules("progressive", { connection: { downlink: 20 } }), false);
+  assert.equal(shouldPreloadModules("adaptive", { connection: { saveData: true, downlink: 50 } }), false);
+  assert.equal(shouldPreloadModules("adaptive", { connection: { effectiveType: "2g", downlink: 8 } }), false);
+  assert.equal(shouldPreloadModules("adaptive", { connection: { effectiveType: "4g", rtt: 90, downlink: 8 } }), true);
+  assert.equal(shouldPreloadModules("adaptive", {}), false);
+  assert.equal(shouldPreloadModules("adaptive", { online: false, connection: { downlink: 20 } }), false);
+});
+
+test("schedules deduplicated native module and stylesheet preloads", () => {
+  const previousDocument = globalThis.document;
+  const previousIdleCallback = globalThis.requestIdleCallback;
+  const links = [];
+  globalThis.document = {
+    createElement() { return {}; },
+    head: { append(link) { links.push(link); } },
+  };
+  globalThis.requestIdleCallback = (callback) => callback();
+  try {
+    scheduleModulePreloads(["/lazy-module-test.js"], ["/lazy-style-test.css"], "eager");
+    scheduleModulePreloads(["/lazy-module-test.js"], ["/lazy-style-test.css"], "eager");
+    assert.equal(links.length, 2);
+    assert.deepEqual(links.map((link) => [link.rel, link.as]), [
+      ["modulepreload", undefined],
+      ["preload", "style"],
+    ]);
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+    if (previousIdleCallback === undefined) delete globalThis.requestIdleCallback;
+    else globalThis.requestIdleCallback = previousIdleCallback;
+  }
+});
+
+test("waits for lazy stylesheets before resolving a module and deduplicates requests", async () => {
+  const previousDocument = globalThis.document;
+  const links = [];
+  globalThis.document = {
+    baseURI: "https://myrid.test/",
+    querySelectorAll() { return links.filter((link) => link.rel === "stylesheet"); },
+    createElement() {
+      const listeners = new Map();
+      return {
+        sheet: null,
+        addEventListener(type, callback) { listeners.set(type, callback); },
+        fire(type) { listeners.get(type)?.(); this.sheet = {}; },
+      };
+    },
+    head: { append(link) { links.push(link); } },
+  };
+  try {
+    let moduleResolved = false;
+    const first = loadModuleWithStyles(["/lazy-style-runtime-test.css"], async () => "module");
+    const second = loadModuleWithStyles(["/lazy-style-runtime-test.css"], async () => "cached module");
+    first.then(() => { moduleResolved = true; });
+    await Promise.resolve();
+    assert.equal(moduleResolved, false);
+    assert.equal(links.length, 1);
+    links[0].fire("load");
+    assert.equal(await first, "module");
+    assert.equal(await second, "cached module");
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
 
 test("root owners dispose owned effects and stop future runs", () => {
   const value = signal(0);

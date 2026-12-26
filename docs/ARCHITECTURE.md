@@ -164,15 +164,16 @@ fingerprint input. The manifest's `sha256` fields hash the final emitted bytes. 
 ordinary JavaScript ES modules and rely on the browser's native module loader for caching and cycle
 semantics.
 
-The version 2 manifest adds stylesheet delivery information to the source module graph:
+The version 3 manifest adds delivery settings and dynamic dependency relationships to the source module graph:
 
 | Field | Contents |
 | --- | --- |
-| `schema_version` | Integer schema version, currently `2`. |
+| `schema_version` | Integer schema version, currently `3`. |
 | `entrypoints` | Name to `{ module, file, stylesheets }` mapping. The `app` entry and its ordered root CSS files are referenced from `index.html`. |
-| `modules` | TypeScript source and CSS mapping module IDs, output file, final-byte SHA-256, JS dependencies, re-exports, entry names, and a `shared` flag. |
+| `modules` | TypeScript source and CSS mapping module IDs, output file, final-byte SHA-256, static `dependencies`, `dynamic_dependencies`, re-exports, entry names, and a `shared` flag. |
 | `stylesheets` | Source ID, hashed CSS file and SHA-256, module flag/mapping ID, CSS `@import` IDs, copied `url()` assets, and reachable entry names. |
 | `runtime` | `{ file, sha256 }` for the independent first-party runtime, or `null`. |
+| `base`, `delivery` | Normalized public asset base and selected global delivery mode. |
 | `analysis` | `unused_modules`, `duplicate_dependencies`, and `circular_dependencies`. |
 
 Source IDs are normalized paths relative to the project root. The runtime and router dependencies
@@ -186,8 +187,9 @@ resolve only to index files and never fall back to a sibling file. Explicit `.js
 resolve to `.ts` then `.tsx` source files, and `.jsx` specifiers resolve to `.tsx`. Only relative
 project imports and the explicit first-party specifiers `@myrid/runtime` and `@myrid/router` are
 supported. Imports that leave the configured project root,
-including through a symlink, fail with a source-located diagnostic. Package resolution and dynamic
-imports are not implemented. Type-only imports are stripped by Oxc and do not become browser graph
+including through a symlink, fail with a source-located diagnostic. Package resolution is not
+implemented. Literal relative dynamic imports remain native `import()` expressions and have
+separate graph edges. Variable dynamic imports receive source-located diagnostics. Type-only imports are stripped by Oxc and do not become browser graph
 edges, but local type-only paths are still checked against the project root. Imports of type-only
 symbols without the `type` keyword remain graph edges until export-level analysis is added.
 
@@ -198,13 +200,16 @@ source files that are not reachable from any runtime entry (type-only imports do
 does not tree-shake exports inside a reachable module. Valid static cycles remain intact and are listed as strongly connected groups in
 `analysis.circular_dependencies`.
 
-Initial delivery modes may include:
+Delivery modes are selected globally in `[build]`:
 
-- `eager`: load the shell, entry, and high-confidence shared dependencies early; optionally prefetch likely next modules.
-- `progressive`: load only the shell and modules required for the current route or interaction; fetch other chunks on demand.
-- `hybrid`: combine an efficient initial path with route/feature-level lazy loading and prefetching.
+- `eager`: schedule native `modulepreload` for known lazy module closures after the entry module runs.
+- `progressive`: leave dynamic imports for use-time loading.
+- `adaptive` (default): use available data-saving, online, effective-type, RTT, and downlink signals.
 
-Do not assume that more or smaller chunks are always better. Account for round-trip latency, bandwidth, cache hits, dependency reuse, chunk size, request overhead, and expected navigation. Network Information API support is not universal; all adaptive logic needs capability detection and a reliable fallback. Start with correct static ES-module loading before adding adaptive heuristics.
+The current internal heuristic disables preloads for save-data, offline, slow-2g/2g, RTT above
+500 ms, or downlink below 1.5 Mbps. Missing connection information falls back to progressive
+behavior. Preloading uses native links and does not evaluate lazy modules. Browser connection
+signals are not universally supported; no network probe or backend is required.
 
 The HTML shell should revalidate so it can point to the latest entry asset. Long-lived immutable
 caching is suitable for versioned hashed assets. The build manifest describes emitted files,
@@ -232,9 +237,10 @@ hashed `assets/media/` files after project-root and symlink checks. Data and HTT
 unchanged; other schemes and invalid paths fail with CSS source locations.
 
 The emitted layout includes `assets/styles/<sha256>.css` and `assets/media/<sha256>.<ext>`. Manifest
-schema version 2 records ordered entrypoint stylesheet files, CSS import edges, CSS Module mapping
-module IDs, media assets, and final-byte hashes. CSS source maps and lazy stylesheet loading remain
-future work. A Tailwind-like utility system and CSS debugging/inspection tools are goals to explore,
+schema version 3 records ordered entrypoint stylesheet files, CSS import edges, CSS Module mapping
+module IDs, media assets, and final-byte hashes. CSS source maps remain future work. Lazy module
+stylesheets are associated with dynamic edges and are loaded before the imported component is
+rendered. A Tailwind-like utility system and CSS debugging/inspection tools are goals to explore,
 not prerequisites for this compiler milestone.
 
 The development experience should eventually explain where a style came from, which selector or

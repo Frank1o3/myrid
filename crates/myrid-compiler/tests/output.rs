@@ -68,7 +68,7 @@ fn writes_hashed_modules_html_and_versioned_manifest() {
     let javascript = fs::read_to_string(&report.javascript).expect("read generated JS");
     let manifest_text = fs::read_to_string(&report.manifest).expect("read generated manifest");
     let manifest: Value = serde_json::from_str(&manifest_text).expect("parse manifest JSON");
-    assert_eq!(manifest["schema_version"], 2);
+    assert_eq!(manifest["schema_version"], 3);
     assert!(
         html.contains(
             &report
@@ -125,6 +125,94 @@ fn emits_local_typescript_and_tsx_dependencies_as_separate_modules() {
     assert!(javascript.contains("from \"./modules/src/copy.tsx."));
     assert!(dependency_js.contains("export const message = \"from a TSX module\";"));
     assert!(!dependency_js.contains(": string"));
+}
+
+#[test]
+fn emits_literal_dynamic_imports_as_separate_manifest_edges() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "const load = () => import('./pages/Dashboard'); function App() { return <main />; } export { load };",
+    );
+    project.write(
+        "src/pages/Dashboard.tsx",
+        "import './Dashboard.css'; export function Dashboard() { return <section>Dashboard</section>; }",
+    );
+    project.write("src/pages/Dashboard.css", ".dashboard { color: navy; }");
+    let report = build_project(&project.0).expect("build lazy module");
+    let app = fs::read_to_string(&report.javascript).expect("read app module");
+    assert!(app.contains("import(\"./modules/src/pages/Dashboard."));
+    assert!(app.contains("scheduleModulePreloads"));
+    assert!(app.contains("/assets/modules/src/pages/Dashboard."));
+    assert!(app.contains("loadModuleWithStyles"));
+    assert!(app.contains("/assets/styles/"));
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let main = manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/main.tsx")
+        .unwrap();
+    assert_eq!(main["dependencies"], serde_json::json!(["@myrid/runtime"]));
+    assert_eq!(
+        main["dynamic_dependencies"],
+        serde_json::json!(["src/pages/Dashboard.tsx"])
+    );
+    assert!(
+        manifest["entrypoints"]["app"]["stylesheets"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|file| !file.as_str().unwrap().contains("Dashboard"))
+    );
+}
+
+#[test]
+fn applies_public_asset_base_to_html_and_manifest() {
+    let project = TestDirectory::new();
+    fs::write(
+        project.0.join("myrid.toml"),
+        "entry = \"src/main.tsx\"\n[build]\nbase = \"/my-app/\"\ndelivery = \"progressive\"\n",
+    )
+    .expect("write project config");
+    let report = build_project(&project.0).expect("build subpath deployment");
+    let html = fs::read_to_string(&report.html).expect("read generated HTML");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    assert!(html.contains("/my-app/assets/app."));
+    assert_eq!(manifest["base"], "/my-app/");
+    assert_eq!(manifest["delivery"], "progressive");
+    assert!(
+        manifest["entrypoints"]["app"]["file"]
+            .as_str()
+            .unwrap()
+            .starts_with("my-app/assets/app.")
+    );
+}
+
+#[test]
+fn rejects_variable_and_missing_dynamic_imports_at_the_import_site() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "const load = (path: string) => import(path); function App() { return <main />; }",
+    );
+    let error = build_project(&project.0).expect_err("reject variable dynamic import");
+    assert!(error.to_string().contains("literal string path"));
+
+    project.write(
+        "src/main.tsx",
+        "const load = () => import('./missing'); function App() { return <main />; }",
+    );
+    let error = build_project(&project.0).expect_err("reject unresolved dynamic import");
+    assert!(
+        error
+            .to_string()
+            .contains("cannot resolve module `./missing`")
+    );
 }
 
 #[test]

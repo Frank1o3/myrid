@@ -17,10 +17,17 @@ export interface RouteLocation {
   readonly pattern?: string;
 }
 
-/** A static or `:parameter` route and its Myrid component. */
-export interface RouteDefinition {
+/** A synchronously rendered route or a route whose component is loaded on demand. */
+export type RouteDefinition = StaticRouteDefinition | LazyRouteDefinition;
+
+export interface StaticRouteDefinition {
   readonly path: string;
   readonly component: Component<RouteLocation>;
+}
+
+export interface LazyRouteDefinition {
+  readonly path: string;
+  readonly load: () => Promise<Component<RouteLocation>>;
 }
 
 /** Router construction and navigation options. */
@@ -46,7 +53,7 @@ export interface Router {
   /** Resolve a route path to an absolute href while applying the configured base path. */
   href(to: string): string;
   /** Navigate internally. Returns false if the URL is outside the base or route rendering fails. */
-  navigate(to: string, options?: NavigateOptions): boolean;
+  navigate(to: string, options?: NavigateOptions): boolean | Promise<boolean>;
   /** Report a route rendering or navigation error through the configured handler. */
   reportError(error: unknown, location?: RouteLocation): void;
 }

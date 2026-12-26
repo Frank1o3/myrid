@@ -19,6 +19,35 @@ pub(crate) struct ProjectConfig {
     pub(crate) output: PathBuf,
     #[serde(default)]
     pub(crate) mode: BuildMode,
+    #[serde(default)]
+    pub(crate) build: BuildConfig,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BuildConfig {
+    #[serde(default = "default_base")]
+    pub(crate) base: String,
+    #[serde(default)]
+    pub(crate) delivery: DeliveryMode,
+}
+
+impl Default for BuildConfig {
+    fn default() -> Self {
+        Self {
+            base: default_base(),
+            delivery: DeliveryMode::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum DeliveryMode {
+    Eager,
+    Progressive,
+    #[default]
+    Adaptive,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq)]
@@ -40,6 +69,12 @@ pub(crate) struct DiscoveredProject {
     pub(crate) entrypoints: BTreeMap<String, PathBuf>,
     pub(crate) output_path: PathBuf,
     pub(crate) mode: BuildMode,
+    pub(crate) base: String,
+    pub(crate) delivery: DeliveryMode,
+}
+
+fn default_base() -> String {
+    "/".to_owned()
 }
 
 pub(crate) fn discover_project(project_dir: &Path) -> Result<DiscoveredProject, MyridError> {
@@ -87,6 +122,7 @@ pub(crate) fn discover_project(project_dir: &Path) -> Result<DiscoveredProject, 
 
     let output_relative = validate_relative_path(&config_path, &config.output, "output directory")?;
     let output_path = resolve_output_path(&root, &config_path, &output_relative)?;
+    let base = normalize_asset_base(&config_path, &config.build.base)?;
 
     Ok(DiscoveredProject {
         root_path: root,
@@ -94,7 +130,32 @@ pub(crate) fn discover_project(project_dir: &Path) -> Result<DiscoveredProject, 
         entrypoints,
         output_path,
         mode: config.mode,
+        base,
+        delivery: config.build.delivery,
     })
+}
+
+fn normalize_asset_base(config_path: &Path, value: &str) -> Result<String, MyridError> {
+    let trimmed = value.trim();
+    if !trimmed.starts_with('/')
+        || trimmed.starts_with("//")
+        || trimmed.contains(['\\', '?', '#'])
+        || trimmed.contains('%')
+        || trimmed.split('/').any(|part| part == "." || part == "..")
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(MyridError::config(
+            config_path,
+            None,
+            "build.base must be an origin-relative path without query, fragment, or traversal",
+        ));
+    }
+    let normalized = trimmed.trim_matches('/');
+    if normalized.is_empty() {
+        Ok("/".to_owned())
+    } else {
+        Ok(format!("/{normalized}/"))
+    }
 }
 
 fn resolve_entry_path(
@@ -344,6 +405,26 @@ mod tests {
             error
                 .to_string()
                 .starts_with(&format!("{}:1:", project.0.join("myrid.toml").display()))
+        );
+    }
+
+    #[test]
+    fn rejects_asset_bases_that_escape_the_public_root() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("myrid.toml"),
+            "entry = \"src/main.tsx\"\n[build]\nbase = \"/../outside/\"\n",
+        )
+        .expect("write configuration");
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "function App() { return <main />; }",
+        )
+        .expect("write entry");
+        let error = discover_project(&project.0).expect_err("reject traversal base");
+        assert!(
+            format!("{error:?}").contains("must be an origin-relative path"),
+            "{error:?}"
         );
     }
 }

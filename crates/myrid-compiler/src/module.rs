@@ -11,10 +11,61 @@ use oxc_transformer::{JsxOptions, TransformOptions, Transformer};
 
 use crate::{MyridError, error::source_location};
 
+const RUNTIME_PLACEHOLDER: &str = "myrid-internal:runtime";
+
+pub(crate) fn rewrite_dynamic_imports_with_styles(
+    source_path: &Path,
+    source: &str,
+    stylesheet_urls: &BTreeMap<String, Vec<String>>,
+) -> Result<String, MyridError> {
+    if stylesheet_urls.is_empty() {
+        return Ok(source.to_owned());
+    }
+    let allocator = Allocator::default();
+    let parsed = Parser::new(&allocator, source, SourceType::mjs()).parse();
+    if let Some(diagnostic) = parsed.diagnostics.first() {
+        return Err(MyridError::source(
+            source_path,
+            None,
+            diagnostic.message.to_string(),
+        ));
+    }
+    let mut imports = DynamicStyleImports::default();
+    imports.visit_program(&parsed.program);
+    let mut alias_index = 0;
+    let alias = loop {
+        let alias = format!("__myridLoadModuleWithStyles{alias_index}");
+        if !source.contains(&alias) {
+            break alias;
+        }
+        alias_index += 1;
+    };
+    let mut rewritten = source.to_owned();
+    for (span, specifier) in imports.imports.into_iter().rev() {
+        let Some(urls) = stylesheet_urls.get(&specifier) else {
+            continue;
+        };
+        let expression = &source[span.start as usize..span.end as usize];
+        let urls = serde_json::to_string(urls).expect("serialize stylesheet URLs");
+        rewritten.replace_range(
+            span.start as usize..span.end as usize,
+            &format!("{alias}({urls}, () => {expression})"),
+        );
+    }
+    if rewritten != source {
+        rewritten.insert_str(
+            0,
+            &format!(
+                "import {{ loadModuleWithStyles as {alias} }} from \"{RUNTIME_PLACEHOLDER}\";\n"
+            ),
+        );
+    }
+    Ok(rewritten)
+}
+
 #[derive(Default)]
 struct ModuleRestrictions {
     jsx: Option<Span>,
-    dynamic_import: Option<Span>,
 }
 
 impl<'a> Visit<'a> for ModuleRestrictions {
@@ -26,11 +77,6 @@ impl<'a> Visit<'a> for ModuleRestrictions {
     fn visit_jsx_fragment(&mut self, fragment: &oxc_ast::ast::JSXFragment<'a>) {
         self.jsx.get_or_insert(fragment.span);
         walk::walk_jsx_fragment(self, fragment);
-    }
-
-    fn visit_import_expression(&mut self, expression: &oxc_ast::ast::ImportExpression<'a>) {
-        self.dynamic_import.get_or_insert(expression.span);
-        walk::walk_import_expression(self, expression);
     }
 }
 
@@ -76,14 +122,6 @@ pub(crate) fn compile_typescript_module(
             source,
             span.start as usize,
             "JSX is only supported in .tsx modules lowered by Myrid",
-        ));
-    }
-    if let Some(span) = restrictions.dynamic_import {
-        return Err(source_error(
-            source_path,
-            source,
-            span.start as usize,
-            "dynamic imports are not part of the static module graph yet",
         ));
     }
 
@@ -145,6 +183,22 @@ pub(crate) fn rewrite_import_specifiers(
     }
 
     let mut ranges = Vec::new();
+    let mut dynamic_imports = DynamicImportSpans::default();
+    dynamic_imports.visit_program(&parsed.program);
+    for (span, specifier) in dynamic_imports.imports {
+        let Some(replacement) = replacements.get(&specifier) else {
+            return Err(MyridError::source(
+                source_path,
+                Some(source_location(source, span.start as usize)),
+                format!("module `{specifier}` was not present in the project graph"),
+            ));
+        };
+        ranges.push((
+            span.start as usize,
+            span.end as usize,
+            js_string(replacement),
+        ));
+    }
     for statement in &parsed.program.body {
         if let Statement::ImportDeclaration(import) = statement {
             let specifier = import.source.value.display().to_string();
@@ -193,6 +247,36 @@ pub(crate) fn rewrite_import_specifiers(
         rewritten.replace_range(start..end, &value);
     }
     Ok(rewritten)
+}
+
+#[derive(Default)]
+struct DynamicImportSpans {
+    imports: Vec<(Span, String)>,
+}
+
+impl<'a> Visit<'a> for DynamicImportSpans {
+    fn visit_import_expression(&mut self, expression: &oxc_ast::ast::ImportExpression<'a>) {
+        if let oxc_ast::ast::Expression::StringLiteral(literal) = &expression.source {
+            self.imports
+                .push((literal.span, literal.value.display().to_string()));
+        }
+        walk::walk_import_expression(self, expression);
+    }
+}
+
+#[derive(Default)]
+struct DynamicStyleImports {
+    imports: Vec<(Span, String)>,
+}
+
+impl<'a> Visit<'a> for DynamicStyleImports {
+    fn visit_import_expression(&mut self, expression: &oxc_ast::ast::ImportExpression<'a>) {
+        if let oxc_ast::ast::Expression::StringLiteral(literal) = &expression.source {
+            self.imports
+                .push((expression.span, literal.value.display().to_string()));
+        }
+        walk::walk_import_expression(self, expression);
+    }
 }
 
 fn source_type(path: &Path) -> Option<SourceType> {
@@ -249,14 +333,14 @@ mod tests {
     }
 
     #[test]
-    fn rejects_dynamic_imports_and_unlowered_jsx() {
+    fn preserves_dynamic_imports_and_rejects_unlowered_jsx() {
         let dynamic = compile_typescript_module(
             Path::new("src/lazy.ts"),
             "export const load = () => import('./other');",
-            &BTreeMap::new(),
+            &BTreeMap::from([("./other".to_owned(), "./other.hash.js".to_owned())]),
         )
-        .expect_err("dynamic import is outside the static graph");
-        assert!(dynamic.to_string().contains("dynamic imports are not part"));
+        .expect("dynamic import is compiled as native ESM");
+        assert!(dynamic.contains("import(\"./other.hash.js\")"));
 
         let jsx = compile_typescript_module(
             Path::new("src/view.tsx"),

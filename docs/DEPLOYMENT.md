@@ -5,9 +5,17 @@ Publish the contents of the generated `dist` directory as a unit. The hosting la
 match its current path. A missing asset must return a real 404; it must never receive the SPA
 shell. Keep API and WebSocket namespaces outside the document fallback.
 
-The generated HTML references `/assets/...` from the origin root. The deployment examples assume
-the build is mounted at the web origin root; a future compiler option can provide an asset prefix
-for deployments mounted below another URL prefix.
+By default generated assets use `/assets/...` from the origin root. Set `[build].base` to an
+origin-relative prefix such as `"/my-app/"` when publishing below a URL subpath. HTML and manifest
+asset paths use that prefix; module-to-module imports stay relative so browser ESM resolution
+continues to work under the same mount point. The value is normalized and rejects traversal,
+query, and fragment input.
+
+```toml
+[build]
+base = "/my-app/"
+delivery = "adaptive"
+```
 
 ## Cache behavior
 

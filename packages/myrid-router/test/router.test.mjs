@@ -27,6 +27,15 @@ test("static paths win over dynamic paths", () => {
   assert.equal(Object.keys(match.params).length, 0);
 });
 
+test("matches lazy routes without invoking their module loader", () => {
+  let loads = 0;
+  const match = matchRoute([
+    { path: "/dashboard", load: async () => { loads += 1; return component; } },
+  ], "https://myrid.test/dashboard");
+  assert.equal(match.status, "matched");
+  assert.equal(loads, 0);
+});
+
 test("extracts decoded parameters, query parameters, and hash fragments", () => {
   const match = matchRoute(
     [{ path: "/users/:id", component }],

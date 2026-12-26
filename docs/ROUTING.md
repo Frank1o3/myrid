@@ -24,6 +24,7 @@ const router = createRouter(
   [
     { path: "/", component: Home },
     { path: "/users/:id", component: User },
+    { path: "/dashboard", load: () => import("./pages/Dashboard").then((module) => module.Dashboard) },
   ],
   { basePath: "/console" },
 );
@@ -98,19 +99,24 @@ dispose the previous route owner. Route-local signals, effects, `onCleanup` call
 owner-scoped listeners therefore end with that route. State owned by the application shell remains
 available across route changes.
 
+Lazy route loaders return a component and are called only when their route is requested. The
+previous route stays visible while loading. Navigation commits its URL only after the component
+module loads and the route has rendered into a detached owner. Newer navigation invalidates older
+pending loads. Native ESM caching is retained. If a route loader fails, current route and URL stay
+unchanged for programmatic navigation.
+
 If route setup throws or returns a non-`Node`, the candidate owner is disposed immediately, the
 existing DOM and current route remain active, and `onError(error, location)` is called. A failed
 programmatic navigation does not add a history entry. If a `popstate` destination fails, the old
 view stays mounted and the URL is restored with `replaceState`. Errors thrown by the error handler
 are caught and sent to `console.error`.
 
-Routes are synchronous and statically imported in this milestone, so there is no loading state to
-show. `onError` is the route rendering and navigation failure reporting hook. There are no
-render-time retries, error-boundary components, async route loaders, guards, or route-level chunks.
+`onError` is the route rendering and navigation failure reporting hook. There are no render-time
+retries, error-boundary components, or route guards. Route loaders are async and may use native
+dynamic imports.
 
 ## Limits
 
-This package does not implement nested route layouts, dynamic imports, preloading, lazy CSS,
-server-side rendering, file-based routes, route guards, or authentication. Serving compiled assets
-under a non-root URL prefix is not configurable yet. The server remains responsible for
+This package does not implement nested route layouts, server-side rendering, file-based routes,
+route guards, or authentication. The server remains responsible for
 authorization and trusted business rules.

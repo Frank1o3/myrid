@@ -72,6 +72,8 @@ export function App() {
       { path: "/users/:id", component: UserPage },
       { path: "/broken", component: BrokenPage },
       { path: "/connected-node", component: ConnectedNodePage },
+      { path: "/dashboard", load: () => import("./pages/Dashboard").then((module) => module.Dashboard) },
+      { path: "/lazy-failure", load: () => Promise.reject(new Error("lazy route load failed")) },
     ],
     {
       notFound: MissingPage,
@@ -87,6 +89,7 @@ export function App() {
       <nav aria-label="Example routes">
         <Link id="route-home-link" router={appRouter} to="/">Home</Link>
         <Link id="route-user-link" router={appRouter} to="/users/42?tab=profile#bio">User 42</Link>
+        <Link id="route-dashboard-link" router={appRouter} to="/dashboard">Dashboard</Link>
         <Link id="route-missing-link" router={appRouter} to="/does-not-exist">Unknown route</Link>
       </nav>
       <RouterView id="route-view" router={appRouter} />

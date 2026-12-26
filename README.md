@@ -115,13 +115,13 @@ transitive graph fingerprints; the manifest also records SHA-256 hashes of the f
 Builds leave unrelated files in the output directory, so remove old generated files from `dist`
 when changing from the earlier fixed `app.js` / `runtime.js` layout.
 
-The version 2 manifest has these fields:
+The version 3 manifest has these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version` | Manifest schema version, currently `2`. |
+| `schema_version` | Manifest schema version, currently `3`. |
 | `entrypoints` | Entry name mapped to its source module ID, emitted file, and ordered stylesheet files. |
-| `modules` | Emitted TypeScript and CSS mapping module IDs, files, SHA-256 values, dependencies, re-exports, and entry sharing. |
+| `modules` | Emitted TypeScript and CSS mapping module IDs, files, SHA-256 values, static and dynamic dependencies, re-exports, and entry sharing. |
 | `stylesheets` | Source stylesheet IDs, hashed CSS files, hashes, CSS `@import` relationships, copied media assets, CSS Module mapping IDs, and reachable entries. |
 | `runtime` | The first-party runtime asset and SHA-256 value, when used. |
 | `analysis` | Runtime-unreachable source files, repeated references to a dependency, and circular dependency groups. |
@@ -151,14 +151,30 @@ not claim exact per-file class-key checking.
 Stylesheet order follows static imports in depth-first module evaluation order. Duplicate links
 are removed. The HTML shell links entrypoint stylesheets before its application module. CSS
 `@import` stays as a stylesheet dependency and points to a separate hashed CSS file, preserving its
-media/layer conditions. CSS Module `composes`, CSS Module named exports, lazy CSS loading, and CSS
-imports from JavaScript with bindings are not supported. Global CSS must use a side-effect import.
+media/layer conditions. CSS Module `composes`, CSS Module named exports, and CSS imports from
+JavaScript with bindings are not supported. Global CSS must use a side-effect import. Lazy module
+styles are excluded from initial HTML and loaded before the route component renders.
 
 Relative CSS `url()` paths resolve from their stylesheet and must stay inside the configured
 project root, including through symlinks. Referenced files are copied to `assets/media/` under a
 SHA-256 name, and CSS URLs are rewritten. Data URLs and HTTP(S) URLs are kept. Other protocols,
 missing files, and path escapes produce source-located errors. Myrid does not optimize or convert
 image formats.
+
+Manifest version 3 separates static `dependencies` from `dynamic_dependencies` and records the
+normalized public `base` and selected `delivery` mode. Dynamic imports must use literal relative
+paths, and the compiler preserves native `import()` and browser module caching.
+
+Set the global delivery strategy and public asset path in `[build]`:
+
+```toml
+[build]
+delivery = "adaptive" # adaptive (default), eager, or progressive
+base = "/"            # use "/my-app/" when hosted below that path
+```
+
+Lazy routes use `load: () => import(...).then(module => module.Component)`. The router keeps the
+current route visible until the new component has loaded and rendered successfully.
 
 The manifest schema change from version 1 to version 2 adds entrypoint stylesheet lists and
 stylesheet/media records; consumers that require schema 1 should update before using this build.
@@ -189,8 +205,9 @@ Fragments (`<>...</>`), spread attributes/children, namespaced tags/attributes, 
 props/attributes, passing both a `children` attribute and JSX children, literal non-function event
 handlers, unsupported `on*` events, and `export default` in the primary `app` entry (reserved for the
 mounted handle) are rejected with source-located diagnostics. Reusable component modules never
-auto-mount when imported. Dynamic imports and imports from packages other than
-`@myrid/runtime` and `@myrid/router` remain unsupported. Type checking remains separate from the
+auto-mount when imported. Literal relative dynamic imports are supported; variable-based module
+paths and imports from packages other than `@myrid/runtime` and `@myrid/router` remain unsupported.
+Type checking remains separate from the
 Rust compiler. The first-party runtime and router use strict JSDoc checking, and the example
 (including its reusable components) can be checked with the workspace scripts:
 
@@ -207,7 +224,7 @@ resolution, not general package resolution. Relative imports accept `.ts`, `.tsx
 `.tsx`, and `index.ts` then `index.tsx` (trailing-slash specifiers such as `./dir/` probe only
 `index.ts` then `index.tsx`). `.js` specifiers map to `.ts` then `.tsx`; `.jsx` maps to `.tsx`.
 Imports that resolve outside the configured project root are rejected, including symlinks
-that point outside it. Dynamic imports are rejected until a later chunk-planning milestone.
+that point outside it. Literal dynamic imports are emitted as independently hashed native modules.
 
 The primary entry module exports `mountApp(target)` (delegating to `mount(App, target)`) and
 default-exports the handle for its automatic `#app` mount. Any component can be mounted and

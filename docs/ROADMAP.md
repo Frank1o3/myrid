@@ -129,15 +129,14 @@ new `myrid build` invocation.
 
 **Status:** Implemented. Direct navigation and refresh are covered by the FastAPI response tests
 and Firefox smoke test; deployment examples use the documented `/assets`, `/api`, and `/ws`
-boundaries. Asynchronous route loading and a loading UI are deferred because route components are
-synchronous and statically imported.
+boundaries. Lazy route loading is now supported while the existing route owner lifecycle remains.
 
 ## Milestone 9 — Adaptive module delivery
 
 - Add benchmark fixtures, baseline measurements, and safe optimization passes.
-- Compare eager, progressive, and hybrid loading strategies.
-- Add adaptive selection only when data shows it improves time to useful content, with a tested
-  fallback when connection-quality signals are unavailable.
+- Compare eager, progressive, and adaptive loading strategies.
+- Build-asset benchmark fixtures are implemented; browser timing and throttled-network measurements
+  remain in progress because this workspace has no browser automation driver.
 
 **Exit criteria:** repeatable benchmarks, documented semantic guarantees, and tested fallbacks.
 

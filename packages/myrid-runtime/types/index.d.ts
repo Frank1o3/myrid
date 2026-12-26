@@ -103,3 +103,32 @@ export declare function setProp(element: Element, name: string, value: unknown):
 
 /** Insert a reactive expression, DOM node, or lazy child content into a parent node. */
 export declare function insert(parent: ParentNode, getter: () => unknown): void;
+
+export type DeliveryMode = "adaptive" | "eager" | "progressive";
+
+/** Decide whether idle preloading is suitable for the supplied browser conditions. */
+export declare function shouldPreloadModules(
+  mode: DeliveryMode,
+  environment?: {
+    online?: boolean;
+    connection?: {
+      effectiveType?: string;
+      rtt?: number;
+      downlink?: number;
+      saveData?: boolean;
+    };
+  },
+): boolean;
+
+/** Schedule deduplicated native module and stylesheet preloads during idle time. */
+export declare function scheduleModulePreloads(
+  modules: readonly string[],
+  stylesheets: readonly string[],
+  mode?: DeliveryMode,
+): void;
+
+/** Load stylesheets and a native dynamic module together; resolves only after both are ready. */
+export declare function loadModuleWithStyles<T>(
+  stylesheets: readonly string[],
+  loadModule: () => Promise<T>,
+): Promise<T>;

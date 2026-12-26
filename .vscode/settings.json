@@ -26,5 +26,6 @@
   "js/ts.experimental.useTsgo": true,
 
   // Do not impose a formatter for TS/TSX until Myrid's formatting conventions are defined.
-  "editor.formatOnSave": false
+  "editor.formatOnSave": false,
+  "js/ts.tsdk.path": "node_modules/typescript"
 }

@@ -6,9 +6,9 @@
 
   // Keep generated output and dependency trees out of normal navigation.
   "files.exclude": {
-    "**/target": true,
+    "**/target": false,
     "**/node_modules": true,
-    "**/dist": true
+    "**/dist": false
   },
   "search.exclude": {
     "**/target": true,

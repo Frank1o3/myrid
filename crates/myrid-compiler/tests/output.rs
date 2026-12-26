@@ -68,7 +68,7 @@ fn writes_hashed_modules_html_and_versioned_manifest() {
     let javascript = fs::read_to_string(&report.javascript).expect("read generated JS");
     let manifest_text = fs::read_to_string(&report.manifest).expect("read generated manifest");
     let manifest: Value = serde_json::from_str(&manifest_text).expect("parse manifest JSON");
-    assert_eq!(manifest["schema_version"], 3);
+    assert_eq!(manifest["schema_version"], 4);
     assert!(
         html.contains(
             &report
@@ -160,12 +160,166 @@ fn emits_literal_dynamic_imports_as_separate_manifest_edges() {
         main["dynamic_dependencies"],
         serde_json::json!(["src/pages/Dashboard.tsx"])
     );
+    assert_eq!(main["stylesheets"], serde_json::json!([]));
+    let dashboard = manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/pages/Dashboard.tsx")
+        .unwrap();
+    assert_eq!(
+        dashboard["stylesheets"],
+        serde_json::json!(["src/pages/Dashboard.css"])
+    );
     assert!(
         manifest["entrypoints"]["app"]["stylesheets"]
             .as_array()
             .unwrap()
             .iter()
             .all(|file| !file.as_str().unwrap().contains("Dashboard"))
+    );
+}
+
+#[test]
+fn manifest_records_direct_stylesheets_for_lazy_module_closure() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "import './app.css'; const load = () => import('./pages/Lazy'); export function App() { return <main />; } export { load };",
+    );
+    project.write(
+        "src/pages/Lazy.tsx",
+        "import './Lazy.css'; import styles from './Lazy.module.css'; import { helper } from './parts/helper'; export function Lazy() { return <section className={styles.lazy}>{helper}</section>; }",
+    );
+    project.write(
+        "src/pages/Lazy.css",
+        "@import './theme.css'; .lazy { color: blue; }",
+    );
+    project.write("src/pages/theme.css", ".theme { color: navy; }");
+    project.write("src/pages/Lazy.module.css", ".lazy { display: block; }");
+    project.write(
+        "src/pages/parts/helper.ts",
+        "import './helper.css'; export const helper = 'ready';",
+    );
+    project.write("src/pages/parts/helper.css", ".helper { color: green; }");
+    project.write("src/app.css", ".app { color: black; }");
+
+    let report = build_project(&project.0).expect("build lazy stylesheet graph");
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    assert_eq!(manifest["schema_version"], 4);
+
+    let modules = manifest["modules"].as_array().expect("module records");
+    let module = |id: &str| modules.iter().find(|module| module["id"] == id).unwrap();
+    assert_eq!(
+        module("src/main.tsx")["stylesheets"],
+        serde_json::json!(["src/app.css"])
+    );
+    assert_eq!(
+        module("src/pages/Lazy.tsx")["stylesheets"],
+        serde_json::json!(["src/pages/Lazy.css", "src/pages/Lazy.module.css"])
+    );
+    assert_eq!(
+        module("src/pages/parts/helper.ts")["stylesheets"],
+        serde_json::json!(["src/pages/parts/helper.css"])
+    );
+    assert!(
+        modules
+            .iter()
+            .all(|module| module["lazy_stylesheets"].is_null())
+    );
+    assert!(
+        modules
+            .iter()
+            .all(|module| module["stylesheet_closure"].is_null())
+    );
+    assert_eq!(
+        module("src/main.tsx")["dynamic_dependencies"],
+        serde_json::json!(["src/pages/Lazy.tsx"])
+    );
+
+    let sheets = manifest["stylesheets"]
+        .as_array()
+        .expect("stylesheet records");
+    let lazy_direct = module("src/pages/Lazy.tsx")["stylesheets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|id| id.as_str().unwrap().to_owned())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(lazy_direct.contains("src/pages/Lazy.css"));
+    assert!(lazy_direct.contains("src/pages/Lazy.module.css"));
+    let lazy_css = sheets
+        .iter()
+        .find(|sheet| sheet["id"] == "src/pages/Lazy.css")
+        .unwrap();
+    assert_eq!(
+        lazy_css["imports"],
+        serde_json::json!(["src/pages/theme.css"])
+    );
+    let lazy_entry_styles = manifest["entrypoints"]["app"]["stylesheets"]
+        .as_array()
+        .unwrap();
+    assert!(lazy_entry_styles.iter().all(|path| {
+        !path.as_str().unwrap().contains("pages/Lazy")
+            && !path.as_str().unwrap().contains("pages/parts/helper")
+    }));
+    assert_eq!(lazy_css["entrypoints"], serde_json::json!([]));
+
+    let mut pending_modules = vec!["src/pages/Lazy.tsx".to_owned()];
+    let mut visited_modules = std::collections::BTreeSet::new();
+    let mut direct_stylesheets = std::collections::BTreeSet::new();
+    while let Some(id) = pending_modules.pop() {
+        if !visited_modules.insert(id.clone()) {
+            continue;
+        }
+        let current = module(&id);
+        direct_stylesheets.extend(
+            current["stylesheets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|stylesheet| stylesheet.as_str().unwrap().to_owned()),
+        );
+        pending_modules.extend(
+            current["dependencies"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|dependency| dependency.as_str().unwrap().to_owned())
+                .filter(|dependency| {
+                    modules
+                        .iter()
+                        .any(|module| module["id"].as_str() == Some(dependency.as_str()))
+                }),
+        );
+    }
+    let mut pending_stylesheets = direct_stylesheets.into_iter().collect::<Vec<_>>();
+    let mut stylesheet_closure = std::collections::BTreeSet::new();
+    while let Some(id) = pending_stylesheets.pop() {
+        if !stylesheet_closure.insert(id.clone()) {
+            continue;
+        }
+        let stylesheet = sheets.iter().find(|sheet| sheet["id"] == id).unwrap();
+        pending_stylesheets.extend(
+            stylesheet["imports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|import| import.as_str().unwrap().to_owned()),
+        );
+    }
+    assert_eq!(
+        stylesheet_closure,
+        [
+            "src/pages/Lazy.css".to_owned(),
+            "src/pages/Lazy.module.css".to_owned(),
+            "src/pages/parts/helper.css".to_owned(),
+            "src/pages/theme.css".to_owned(),
+        ]
+        .into_iter()
+        .collect()
     );
 }
 
@@ -194,6 +348,139 @@ fn applies_public_asset_base_to_html_and_manifest() {
 }
 
 #[test]
+fn applies_root_and_subpath_bases_to_lazy_modules_styles_media_and_preloads() {
+    for (base, public_prefix, manifest_prefix) in [
+        ("/", "/assets/", "assets/"),
+        ("/my-app/", "/my-app/assets/", "my-app/assets/"),
+    ] {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("myrid.toml"),
+            format!("entry = \"src/main.tsx\"\n[build]\nbase = {base:?}\ndelivery = \"eager\"\n"),
+        )
+        .expect("write project config");
+        project.write(
+            "src/main.tsx",
+            "import './shell.css'; const load = () => import('./pages/Lazy'); function App() { return <main />; } export { load };",
+        );
+        project.write(
+            "src/shell.css",
+            ".shell { background-image: url('./media/shell.svg'); }",
+        );
+        project.write(
+            "src/pages/Lazy.tsx",
+            "import styles from './Lazy.module.css'; export function Lazy() { return <section className={styles.lazy}>Lazy</section>; }",
+        );
+        project.write(
+            "src/pages/Lazy.module.css",
+            ".lazy { background-image: url('../media/lazy.svg'); }",
+        );
+        project.write(
+            "src/media/shell.svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        );
+        project.write(
+            "src/media/lazy.svg",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\"/>",
+        );
+
+        let report = build_project(&project.0).expect("build based application");
+        let html = fs::read_to_string(&report.html).expect("read generated HTML");
+        let app_javascript = fs::read_to_string(&report.javascript).expect("read app module");
+        let manifest: Value =
+            serde_json::from_slice(&fs::read(&report.manifest).expect("read generated manifest"))
+                .expect("parse manifest");
+
+        assert!(
+            html.contains(&format!("src=\"{public_prefix}app.")),
+            "base {base}"
+        );
+        assert!(
+            html.contains(&format!("href=\"{public_prefix}styles/")),
+            "base {base}"
+        );
+        assert!(
+            app_javascript.contains(&format!("{public_prefix}modules/src/pages/Lazy.tsx.")),
+            "lazy preload did not use base {base}"
+        );
+        assert!(
+            app_javascript.contains(&format!("{public_prefix}styles/")),
+            "lazy stylesheet URL did not use base {base}"
+        );
+        assert!(app_javascript.contains("import(\"./modules/src/pages/Lazy.tsx."));
+        assert!(app_javascript.contains("from \"./runtime."));
+
+        assert_eq!(manifest["base"], base);
+        for file in manifest["entrypoints"]["app"]["stylesheets"]
+            .as_array()
+            .expect("app stylesheets")
+        {
+            assert!(file.as_str().unwrap().starts_with(manifest_prefix));
+        }
+        for module in manifest["modules"].as_array().expect("module records") {
+            assert!(
+                module["file"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with(manifest_prefix)
+            );
+        }
+        let sheets = manifest["stylesheets"]
+            .as_array()
+            .expect("stylesheet records");
+        assert!(sheets.iter().any(|sheet| {
+            sheet["id"] == "src/pages/Lazy.module.css"
+                && sheet["file"].as_str().unwrap().starts_with(manifest_prefix)
+        }));
+        for asset in sheets
+            .iter()
+            .flat_map(|sheet| sheet["assets"].as_array().into_iter().flatten())
+        {
+            assert!(asset["file"].as_str().unwrap().starts_with(manifest_prefix));
+        }
+        let lazy_css = sheets
+            .iter()
+            .find(|sheet| sheet["id"] == "src/pages/Lazy.module.css")
+            .expect("lazy stylesheet");
+        let lazy_css_path = lazy_css["file"].as_str().unwrap();
+        let lazy_css_file = project.0.join("dist").join(
+            lazy_css_path
+                .strip_prefix(base.trim_start_matches('/'))
+                .unwrap(),
+        );
+        let lazy_css_text = fs::read_to_string(lazy_css_file).expect("read lazy CSS");
+        assert!(
+            lazy_css_text.contains("../media/"),
+            "media URL must stay relative to CSS"
+        );
+        assert!(
+            lazy_css["assets"][0]["file"]
+                .as_str()
+                .unwrap()
+                .starts_with(manifest_prefix)
+        );
+    }
+}
+
+#[test]
+fn public_base_path_cannot_inject_html_attributes() {
+    let project = TestDirectory::new();
+    fs::write(
+        project.0.join("myrid.toml"),
+        "entry = \"src/main.tsx\"\n[build]\nbase = \"/my-app\\\" onload=\\\"alert(1)\"\n",
+    )
+    .expect("write injection-shaped config");
+
+    let report = build_project(&project.0).expect("encode unsafe URL characters");
+    let html = fs::read_to_string(report.html).expect("read generated HTML");
+    assert!(
+        !html.contains(" onload="),
+        "base path injected an attribute: {html}"
+    );
+    assert!(html.contains("%22"), "quote was not URL-encoded: {html}");
+}
+
+#[test]
 fn rejects_variable_and_missing_dynamic_imports_at_the_import_site() {
     let project = TestDirectory::new();
     project.write(
@@ -213,6 +500,95 @@ fn rejects_variable_and_missing_dynamic_imports_at_the_import_site() {
             .to_string()
             .contains("cannot resolve module `./missing`")
     );
+}
+
+#[test]
+fn rejects_dynamic_imports_that_escape_the_project_root() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "const load = () => import('../../../outside'); function App() { return <main />; }",
+    );
+
+    let error = build_project(&project.0).expect_err("reject dynamic root escape");
+    assert!(error.to_string().contains("escapes the project root"));
+}
+
+#[test]
+fn dynamic_cycles_are_preserved_and_invalidate_hashes() {
+    let project = TestDirectory::new();
+    fs::write(
+        project.0.join("myrid.toml"),
+        "entry = \"src/main.tsx\"\n[build]\ndelivery = \"progressive\"\n",
+    )
+    .expect("write project config");
+    project.write(
+        "src/main.tsx",
+        "export const loadLazy = () => import('./lazy'); function App() { return <main />; }",
+    );
+    project.write(
+        "src/lazy.ts",
+        "export const loadMain = () => import('./main'); export const label = 'before';",
+    );
+
+    let first_report = build_project(&project.0).expect("build dynamic cycle");
+    let first_manifest: Value =
+        serde_json::from_slice(&fs::read(&first_report.manifest).expect("read first manifest"))
+            .expect("parse first manifest");
+    let main = first_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/main.tsx")
+        .unwrap();
+    let lazy = first_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/lazy.ts")
+        .unwrap();
+    assert_eq!(main["dependencies"], serde_json::json!(["@myrid/runtime"]));
+    assert_eq!(
+        main["dynamic_dependencies"],
+        serde_json::json!(["src/lazy.ts"])
+    );
+    assert_eq!(
+        lazy["dynamic_dependencies"],
+        serde_json::json!(["src/main.tsx"])
+    );
+    assert!(
+        first_manifest["analysis"]["circular_dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cycle| cycle == &serde_json::json!(["src/lazy.ts", "src/main.tsx"]))
+    );
+    let main_js = fs::read_to_string(project.0.join("dist").join(main["file"].as_str().unwrap()))
+        .expect("read generated main module");
+    assert!(main_js.contains("import(\"./modules/src/lazy.ts."));
+
+    project.write(
+        "src/lazy.ts",
+        "export const loadMain = () => import('./main'); export const label = 'after';",
+    );
+    let second_report = build_project(&project.0).expect("rebuild changed dynamic cycle");
+    let second_manifest: Value =
+        serde_json::from_slice(&fs::read(second_report.manifest).expect("read second manifest"))
+            .expect("parse second manifest");
+    let second_main = second_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/main.tsx")
+        .unwrap();
+    let second_lazy = second_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/lazy.ts")
+        .unwrap();
+    assert_ne!(main["file"], second_main["file"]);
+    assert_ne!(lazy["file"], second_lazy["file"]);
 }
 
 #[test]

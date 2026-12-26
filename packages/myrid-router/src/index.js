@@ -10,7 +10,8 @@ import { createOwner, insert, onCleanup } from "@myrid/runtime";
 /** @typedef {import("../types/index.d.ts").RouterOptions} RouterOptions */
 /** @typedef {{commit: () => void, rollback: () => void}} ViewTransition */
 /** @typedef {(location: RouteLocation) => ViewTransition | false} ViewPreparer */
-/** @typedef {{basePath: string, origin: string, views: Set<ViewPreparer>, routes: CompiledRoute[], loaded: Map<string, RouteComponent>, navigationState: {value: number}, notFound?: RouteComponent, handlePopState: (event: PopStateEvent) => void, syncLocation: () => void, listenerController?: AbortController}} RouterInternal */
+/** @typedef {{previous: RouteLocation, transitions: ViewTransition[]}} PreparedViews */
+/** @typedef {{basePath: string, origin: string, views: Set<ViewPreparer>, routes: CompiledRoute[], loaded: Map<string, RouteComponent>, pending: Map<string, Promise<RouteComponent>>, initialization: {done: boolean, pending?: Promise<void>}, navigationState: {value: number}, loadRouteComponent: (route: CompiledRoute) => Promise<RouteComponent>, prepareViews: (location: RouteLocation) => PreparedViews | false, notFound?: RouteComponent, handlePopState: (event: PopStateEvent) => void, syncLocation: () => void, listenerController?: AbortController}} RouterInternal */
 
 /** @type {WeakMap<object, RouterInternal>} */
 const routerInternals = new WeakMap();
@@ -40,6 +41,36 @@ export function createRouter(definitions, options = {}) {
   const views = new Set();
   /** @type {Map<string, RouteComponent>} */
   const loaded = new Map();
+  /** @type {Map<string, Promise<RouteComponent>>} */
+  const pending = new Map();
+  /** @type {{done: boolean, pending?: Promise<void>}} */
+  const initialization = { done: false };
+
+  /** @param {CompiledRoute} route @returns {Promise<RouteComponent>} */
+  const loadRouteComponent = (route) => {
+    const cached = loaded.get(route.path);
+    if (cached !== undefined) return Promise.resolve(cached);
+    const inFlight = pending.get(route.path);
+    if (inFlight !== undefined) return inFlight;
+    const loader = route.load;
+    if (loader === undefined) {
+      return Promise.reject(new TypeError(`Route '${route.path}' does not have a loader.`));
+    }
+    const loading = Promise.resolve().then(() => loader()).then((component) => {
+      if (typeof component !== "function") {
+        throw new TypeError(`Route loader for '${route.path}' must resolve to a component function.`);
+      }
+      loaded.set(route.path, component);
+      return component;
+    });
+    /** @type {Promise<RouteComponent>} */
+    let tracked;
+    tracked = loading.finally(() => {
+      if (pending.get(route.path) === tracked) pending.delete(route.path);
+    });
+    pending.set(route.path, tracked);
+    return tracked;
+  };
 
   /** @param {unknown} error @param {RouteLocation} [location] */
   const reportError = (error, location = current) => {
@@ -54,7 +85,7 @@ export function createRouter(definitions, options = {}) {
     }
   };
 
-  /** @param {RouteLocation} candidate */
+  /** @param {RouteLocation} candidate @returns {PreparedViews | false} */
   const prepareViews = (candidate) => {
     const previous = current;
     current = candidate;
@@ -100,6 +131,7 @@ export function createRouter(definitions, options = {}) {
       return false;
     }
     commitTransitions(prepared.transitions, reportError, candidate);
+    initialization.done = true;
     return true;
   };
 
@@ -124,12 +156,9 @@ export function createRouter(definitions, options = {}) {
 
     const route = routeFor(routes, candidate);
     if (route?.load !== undefined) {
-      const loader = route.load;
       const request = ++navigationState.value;
-      return Promise.resolve().then(() => loader()).then((component) => {
-        if (typeof component !== "function") throw new TypeError(`Route loader for '${route.path}' must resolve to a component function.`);
+      return loadRouteComponent(route).then(() => {
         if (request !== navigationState.value) return false;
-        loaded.set(route.path, component);
         return commitNavigation(candidate, target, replace);
       }).catch((error) => {
         if (request === navigationState.value) reportError(error, candidate);
@@ -152,15 +181,15 @@ export function createRouter(definitions, options = {}) {
     }
     const route = routeFor(routes, candidate);
     if (route?.load !== undefined) {
-      const loader = route.load;
       const request = ++navigationState.value;
-      Promise.resolve().then(() => loader()).then((component) => {
+      loadRouteComponent(route).then(() => {
         if (request !== navigationState.value) return;
-        if (typeof component !== "function") throw new TypeError(`Route loader for '${route.path}' must resolve to a component function.`);
-        loaded.set(route.path, component);
         const prepared = prepareViews(candidate);
         if (prepared === false) window.history.replaceState(window.history.state, "", current.url);
-        else commitTransitions(prepared.transitions, reportError, candidate);
+        else {
+          commitTransitions(prepared.transitions, reportError, candidate);
+          initialization.done = true;
+        }
       }).catch((error) => {
         if (request === navigationState.value) {
           reportError(error, candidate);
@@ -199,7 +228,11 @@ export function createRouter(definitions, options = {}) {
     views,
     routes,
     loaded,
+    pending,
+    initialization,
     navigationState,
+    loadRouteComponent,
+    prepareViews,
     notFound: options.notFound,
     handlePopState,
     syncLocation,
@@ -319,24 +352,38 @@ export function RouterView(props) {
       handleDocumentClick(/** @type {MouseEvent} */ (event), props.router, internals);
     }, { signal: controller.signal });
   }
-  const initialLocation = props.router.current();
-  const initialRoute = routeFor(internals.routes, initialLocation);
-  if (initialRoute?.load !== undefined && !internals.loaded.has(initialRoute.path)) {
-    const loader = initialRoute.load;
-    const request = ++internals.navigationState.value;
-    Promise.resolve().then(() => loader()).then((component) => {
-      if (request !== internals.navigationState.value) return;
-      if (!internals.views.has(prepare)) return;
-      if (typeof component !== "function") throw new TypeError(`Route loader for '${initialRoute.path}' must resolve to a component function.`);
-      internals.loaded.set(initialRoute.path, component);
-      const transition = prepare(initialLocation);
-      if (transition !== false) transition.commit();
-    }).catch((error) => {
-      if (request === internals.navigationState.value) props.router.reportError(error, initialLocation);
-    });
-  } else {
-    const initial = prepare(initialLocation);
-    if (initial !== false) initial.commit();
+  if (internals.initialization.done) {
+    const transition = prepare(props.router.current());
+    if (transition !== false) transition.commit();
+  } else if (internals.initialization.pending === undefined) {
+    const initialLocation = props.router.current();
+    const initialRoute = routeFor(internals.routes, initialLocation);
+    if (initialRoute?.load !== undefined) {
+      const request = ++internals.navigationState.value;
+      /** @type {Promise<void>} */
+      let initialLoad;
+      initialLoad = internals.loadRouteComponent(initialRoute).then(() => {
+        if (request !== internals.navigationState.value) return;
+        const prepared = internals.prepareViews(props.router.current());
+        if (prepared !== false) {
+          commitTransitions(prepared.transitions, props.router.reportError, props.router.current());
+          internals.initialization.done = true;
+        }
+      }).catch(/** @param {unknown} error */ (error) => {
+        if (request === internals.navigationState.value) props.router.reportError(error, initialLocation);
+      }).finally(() => {
+        if (internals.initialization.pending === initialLoad) {
+          internals.initialization.pending = undefined;
+        }
+      });
+      internals.initialization.pending = initialLoad;
+    } else {
+      const prepared = internals.prepareViews(initialLocation);
+      if (prepared !== false) {
+        commitTransitions(prepared.transitions, props.router.reportError, initialLocation);
+        internals.initialization.done = true;
+      }
+    }
   }
   onCleanup(() => {
     internals.views.delete(prepare);

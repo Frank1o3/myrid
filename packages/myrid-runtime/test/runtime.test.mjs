@@ -82,6 +82,72 @@ test("waits for lazy stylesheets before resolving a module and deduplicates requ
   }
 });
 
+test("removes failed lazy stylesheets and permits a later retry", async () => {
+  const previousDocument = globalThis.document;
+  const links = [];
+  globalThis.document = {
+    baseURI: "https://myrid.test/",
+    querySelectorAll() { return links.filter((link) => link.rel === "stylesheet" && !link.removed); },
+    createElement() {
+      const listeners = new Map();
+      return {
+        rel: "",
+        sheet: null,
+        removed: false,
+        set href(value) { this.resolvedHref = new URL(value, "https://myrid.test/").href; },
+        get href() { return this.resolvedHref; },
+        addEventListener(type, callback) { listeners.set(type, callback); },
+        fire(type) { listeners.get(type)?.(); if (type === "load") this.sheet = {}; },
+        remove() { this.removed = true; },
+      };
+    },
+    head: { append(link) { links.push(link); } },
+  };
+  try {
+    const failed = loadModuleWithStyles(["/retry-style-runtime-test.css"], async () => "failed module");
+    assert.equal(links.length, 1);
+    links[0].fire("error");
+    await assert.rejects(failed, /could not load stylesheet/);
+    assert.equal(links[0].removed, true);
+
+    const retried = loadModuleWithStyles(["/retry-style-runtime-test.css"], async () => "retried module");
+    assert.equal(links.length, 2);
+    links[1].fire("load");
+    assert.equal(await retried, "retried module");
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
+test("waits for an existing stylesheet link without appending a duplicate", async () => {
+  const previousDocument = globalThis.document;
+  const listeners = new Map();
+  const existing = {
+    rel: "stylesheet",
+    href: "https://myrid.test/existing-style-runtime-test.css",
+    sheet: null,
+    addEventListener(type, callback) { listeners.set(type, callback); },
+    fire(type) { listeners.get(type)?.(); if (type === "load") this.sheet = {}; },
+  };
+  let appended = 0;
+  globalThis.document = {
+    baseURI: "https://myrid.test/",
+    querySelectorAll() { return [existing]; },
+    createElement() { throw new Error("an existing stylesheet should be reused"); },
+    head: { append() { appended += 1; } },
+  };
+  try {
+    const module = loadModuleWithStyles(["/existing-style-runtime-test.css"], async () => "module");
+    assert.equal(appended, 0);
+    existing.fire("load");
+    assert.equal(await module, "module");
+  } finally {
+    if (previousDocument === undefined) delete globalThis.document;
+    else globalThis.document = previousDocument;
+  }
+});
+
 test("root owners dispose owned effects and stop future runs", () => {
   const value = signal(0);
   let runs = 0;

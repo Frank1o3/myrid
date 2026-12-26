@@ -6,10 +6,13 @@ match its current path. A missing asset must return a real 404; it must never re
 shell. Keep API and WebSocket namespaces outside the document fallback.
 
 By default generated assets use `/assets/...` from the origin root. Set `[build].base` to an
-origin-relative prefix such as `"/my-app/"` when publishing below a URL subpath. HTML and manifest
-asset paths use that prefix; module-to-module imports stay relative so browser ESM resolution
-continues to work under the same mount point. The value is normalized and rejects traversal,
-query, and fragment input.
+origin-relative prefix such as `"/my-app/"` when publishing below a URL subpath. Generated HTML
+stylesheet and module-preload URLs, manifest asset paths, and rewritten CSS media URLs use that
+prefix; module-to-module imports stay relative so browser ESM resolution continues to work under
+the same mount point. The value is normalized and rejects traversal, query, and fragment input.
+Generated HTML attribute values are escaped before output. The manifest currently uses schema
+version 4; each module lists its direct stylesheet source IDs, while lazy stylesheet closure is
+derived from module dependencies and stylesheet `imports`.
 
 ```toml
 [build]

@@ -167,7 +167,7 @@
         const manifestResponse = await fetch(new URL("manifest.json", buildRoot));
         assert(manifestResponse.ok, "generated manifest was not served");
         const manifest = await manifestResponse.json();
-        assert(manifest.schema_version === 3, "generated manifest did not use delivery schema version 3");
+        assert(manifest.schema_version === 4, "generated manifest did not use delivery schema version 4");
         assert(manifest.entrypoints.app.stylesheets.length >= 3, "app stylesheet dependencies were not recorded");
         for (const file of manifest.entrypoints.app.stylesheets) {
           const link = document.createElement("link");
@@ -272,7 +272,8 @@
         assert(appModule.router.navigate("/"), "newer synchronous navigation failed");
         assert(await lazyNavigation === false, "stale lazy navigation replaced a newer route");
         assert(document.querySelector("#count") === beforeLazyRoute, "stale lazy navigation replaced active DOM");
-        assert(await appModule.router.navigate("/dashboard"), "lazy dashboard navigation failed");
+        assert(await appModule.router.navigate("/dashboard"),
+          `lazy dashboard navigation failed at ${appModule.router.current().path}: ${appModule.getRouterError()}`);
         assert(document.querySelector("#lazy-dashboard")?.textContent === "Lazy dashboard", "lazy component did not render");
         assert(getComputedStyle(document.querySelector("#lazy-dashboard")).color === "rgb(10, 20, 30)",
           "lazy stylesheet was not active before route content appeared");
@@ -590,7 +591,119 @@
         assert(arraySlotClicks === 1 && arraySlotCleanups === 1, "array child owner was not disposed");
         arrayHandle.dispose();
 
-        result.textContent = "PASS: ownership, static and lazy routing, navigation races, route cleanup, styles, composition, mount/unmount, and reactive DOM";
+        // Lazy router initialization, concurrent navigations, popstate, multiple views, and disposal.
+        const routerRecord = manifest.modules.find((module) => module.id === "@myrid/router");
+        assert(routerRecord, "generated router module was not recorded");
+        const routerModule = await import(new URL(routerRecord.file, buildRoot));
+        const generatedRuntime = await import(new URL(manifest.runtime.file, buildRoot));
+        const mountRouteView = (router, host) =>
+          generatedRuntime.mount(() => routerModule.RouterView({ router }), host);
+        const deferred = () => {
+          let resolve;
+          const promise = new Promise((complete) => { resolve = complete; });
+          return { promise, resolve };
+        };
+        const nextBrowserTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+        const routeNode = (text) => {
+          const node = document.createElement("p");
+          node.textContent = text;
+          return node;
+        };
+        const phaseOneBase = "/__myrid-phase1";
+        const initialGate = deferred();
+        let initialLoadCalls = 0;
+        history.replaceState(history.state, "", `${phaseOneBase}/initial`);
+        const initialRouter = routerModule.createRouter([
+          {
+            path: "/initial",
+            load: () => {
+              initialLoadCalls += 1;
+              return initialGate.promise;
+            },
+          },
+        ], { basePath: phaseOneBase });
+        const initialHostA = document.createElement("div");
+        const initialHostB = document.createElement("div");
+        document.body.append(initialHostA, initialHostB);
+        const initialMountA = mountRouteView(initialRouter, initialHostA);
+        const initialMountB = mountRouteView(initialRouter, initialHostB);
+        await nextBrowserTask();
+        assert(initialLoadCalls === 1, "multiple RouterViews invoked the initial lazy loader more than once");
+        initialGate.resolve(() => routeNode("initial lazy route"));
+        await nextBrowserTask();
+        assert(initialHostA.textContent === "initial lazy route", "first initial lazy outlet did not render");
+        assert(initialHostB.textContent === "initial lazy route", "second initial lazy outlet did not render");
+        initialMountA.dispose();
+        initialMountB.dispose();
+        initialHostA.remove();
+        initialHostB.remove();
+
+        const slowGate = deferred();
+        const fastGate = deferred();
+        const popGate = deferred();
+        const disposeGate = deferred();
+        let slowLoads = 0;
+        let fastLoads = 0;
+        let popLoads = 0;
+        let disposeLoads = 0;
+        history.replaceState(history.state, "", `${phaseOneBase}/`);
+        const raceRouter = routerModule.createRouter([
+          { path: "/", component: () => routeNode("race root") },
+          { path: "/slow", load: () => { slowLoads += 1; return slowGate.promise; } },
+          { path: "/fast", load: () => { fastLoads += 1; return fastGate.promise; } },
+          { path: "/pop", load: () => { popLoads += 1; return popGate.promise; } },
+          { path: "/dispose", load: () => { disposeLoads += 1; return disposeGate.promise; } },
+        ], { basePath: phaseOneBase });
+        const raceHostA = document.createElement("div");
+        const raceHostB = document.createElement("div");
+        document.body.append(raceHostA, raceHostB);
+        const raceMountA = mountRouteView(raceRouter, raceHostA);
+        const raceMountB = mountRouteView(raceRouter, raceHostB);
+        assert(raceHostA.textContent === "race root" && raceHostB.textContent === "race root",
+          "both RouterViews did not render the initial static route");
+
+        const slowNavigation = raceRouter.navigate("/slow");
+        const fastNavigation = raceRouter.navigate("/fast");
+        await nextBrowserTask();
+        assert(slowLoads === 1 && fastLoads === 1, "competing lazy routes did not start once each");
+        fastGate.resolve(() => routeNode("fast route"));
+        assert(await fastNavigation, "newer lazy navigation failed");
+        assert(raceHostA.textContent === "fast route" && raceHostB.textContent === "fast route",
+          "newer lazy route did not update all views");
+        slowGate.resolve(() => routeNode("slow route"));
+        assert(await slowNavigation === false, "older lazy navigation replaced a newer route");
+        assert(raceHostA.textContent === "fast route" && raceHostB.textContent === "fast route",
+          "stale lazy completion changed an active view");
+
+        history.pushState(history.state, "", raceRouter.href("/pop"));
+        window.dispatchEvent(new PopStateEvent("popstate"));
+        await nextBrowserTask();
+        assert(popLoads === 1, "lazy popstate route did not start loading");
+        assert(raceRouter.current().path === "/fast", "lazy popstate changed current route before loading");
+        assert(raceHostA.textContent === "fast route", "lazy popstate hid the active route while loading");
+        popGate.resolve(() => routeNode("popstate route"));
+        await nextBrowserTask();
+        assert(raceRouter.current().path === "/pop", "lazy popstate route did not commit");
+        assert(raceHostA.textContent === "popstate route" && raceHostB.textContent === "popstate route",
+          "lazy popstate did not update all views");
+
+        const disposedNavigation = raceRouter.navigate("/dispose");
+        await nextBrowserTask();
+        assert(disposeLoads === 1, "disposal test lazy route did not start loading");
+        raceMountA.dispose();
+        raceMountB.dispose();
+        assert(raceHostA.childNodes.length === 0 && raceHostB.childNodes.length === 0,
+          "disposing RouterViews did not remove their route DOM");
+        disposeGate.resolve(() => routeNode("must not remount"));
+        assert(await disposedNavigation, "navigation failed after both views were disposed");
+        assert(raceHostA.childNodes.length === 0 && raceHostB.childNodes.length === 0,
+          "a pending load rendered into a disposed RouterView");
+        raceHostA.remove();
+        raceHostB.remove();
+        history.replaceState(history.state, "", "/");
+        assert(appModule.router.navigate("/"), "failed to restore the primary smoke route");
+
+        result.textContent = "PASS: ownership, static and lazy routing, async navigation races, multi-view lifecycle, route cleanup, styles, composition, mount/unmount, and reactive DOM";
         void fetch("/__myrid-smoke-result?value=PASS", { cache: "no-store" }).catch(() => {});
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;

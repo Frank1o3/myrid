@@ -14,7 +14,7 @@ Myrid aims to combine an expressive component-development experience with a comp
 - A Rust compiler with a documented intermediate representation and independent optimization passes.
 - Fine-grained reactivity and targeted DOM updates through a small first-party browser runtime.
 - Static-first SPA output with route and feature chunks, content-hashed assets, and a build manifest.
-- Eager, progressive, and eventually adaptive module-delivery strategies.
+- Eager, progressive, and adaptive module-delivery strategies, with adaptive delivery as the default.
 - First-party browser communication helpers built on native Fetch, WebSocket, EventSource, and Streams APIs.
 - Optional, separately installable integrations, beginning with FastAPI and OpenAPI type generation.
 - Developer tools that explain compiler transformations and help inspect generated JavaScript and CSS.
@@ -115,14 +115,14 @@ transitive graph fingerprints; the manifest also records SHA-256 hashes of the f
 Builds leave unrelated files in the output directory, so remove old generated files from `dist`
 when changing from the earlier fixed `app.js` / `runtime.js` layout.
 
-The version 3 manifest has these fields:
+The version 4 manifest has these fields:
 
 | Field | Meaning |
 | --- | --- |
-| `schema_version` | Manifest schema version, currently `3`. |
-| `entrypoints` | Entry name mapped to its source module ID, emitted file, and ordered stylesheet files. |
-| `modules` | Emitted TypeScript and CSS mapping module IDs, files, SHA-256 values, static and dynamic dependencies, re-exports, and entry sharing. |
-| `stylesheets` | Source stylesheet IDs, hashed CSS files, hashes, CSS `@import` relationships, copied media assets, CSS Module mapping IDs, and reachable entries. |
+| `schema_version` | Manifest schema version, currently `4`. |
+| `entrypoints` | Entry name mapped to its source module ID, emitted file, and ordered static root stylesheet files. |
+| `modules` | Emitted TypeScript and CSS mapping module IDs, files, SHA-256 values, static and dynamic dependencies, direct stylesheet source IDs, re-exports, and entry sharing. |
+| `stylesheets` | Source stylesheet IDs, hashed CSS files, hashes, CSS `@import` relationships, copied media assets, CSS Module mapping IDs, and configured entrypoints that load them statically. |
 | `runtime` | The first-party runtime asset and SHA-256 value, when used. |
 | `analysis` | Runtime-unreachable source files, repeated references to a dependency, and circular dependency groups. |
 
@@ -161,9 +161,15 @@ SHA-256 name, and CSS URLs are rewritten. Data URLs and HTTP(S) URLs are kept. O
 missing files, and path escapes produce source-located errors. Myrid does not optimize or convert
 image formats.
 
-Manifest version 3 separates static `dependencies` from `dynamic_dependencies` and records the
-normalized public `base` and selected `delivery` mode. Dynamic imports must use literal relative
-paths, and the compiler preserves native `import()` and browser module caching.
+Manifest version 4 adds ordered direct stylesheet source IDs to each module, including global CSS
+imports. A lazy module's stylesheet closure is derived by walking its static `dependencies`, adding
+each module's direct `stylesheets`, then following stylesheet `imports`. For CSS Modules,
+`dependencies` records the generated JavaScript mapping module while `stylesheets` records the
+corresponding CSS asset. The manifest does not
+duplicate that transitive closure. Version 3 consumers must account for the new module field before
+accepting version 4. Static `dependencies` remain separate from `dynamic_dependencies`; the manifest
+also records the normalized public `base` and selected `delivery` mode. Dynamic imports must use
+literal relative paths, and the compiler preserves native `import()` and browser module caching.
 
 Set the global delivery strategy and public asset path in `[build]`:
 
@@ -176,8 +182,10 @@ base = "/"            # use "/my-app/" when hosted below that path
 Lazy routes use `load: () => import(...).then(module => module.Component)`. The router keeps the
 current route visible until the new component has loaded and rendered successfully.
 
-The manifest schema change from version 1 to version 2 adds entrypoint stylesheet lists and
-stylesheet/media records; consumers that require schema 1 should update before using this build.
+Manifest schemas 2 and 3 added stylesheet/media records and dynamic-delivery relationships in
+earlier milestones. Schema version 4 adds direct module-to-stylesheet relationships; consumers
+must check `schema_version` before reading version-specific fields. See
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the current contract.
 
 Module IDs are normalized project-relative source paths. Dependency lists use those IDs, with
 `@myrid/runtime` and `@myrid/router` identifying separate first-party assets. Type-only imports are

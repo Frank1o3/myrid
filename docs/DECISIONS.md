@@ -167,20 +167,21 @@ adds the separately emitted `@myrid/router` package as the second explicitly sup
 specifier (D-022). Resolve only relative project paths plus those named specifiers. Extensionless resolution checks `.ts`, `.tsx`,
 `index.ts`, then `index.tsx`; trailing-slash specifiers check only index files; explicit `.js` and
 `.jsx` map to TypeScript source equivalents. Canonical paths must remain inside the project root.
-Do not add npm package resolution in this milestone. Value-position imports of type-only symbols
-without the `type` keyword remain graph edges until export-level analysis is added.
+Do not add npm package resolution. Value-position imports of type-only symbols without the `type`
+keyword remain graph edges until export-level analysis is added.
 
 Emit one ordinary browser ES module for each reachable source file and preserve import/export
 boundaries, including valid cycles. Do not create a concatenated module format or execute modules
 inside Myrid. Additional named entries are configured under `[entries]`; the existing `entry` stays
-the primary `app` entry used by `index.html`. Dynamic imports and route splitting remain future work.
+the primary `app` entry used by `index.html`. At this milestone, dynamic imports and route splitting
+were future work; Milestone 9 adds constrained literal dynamic imports and lazy route loaders.
 
 The initial version 1 manifest recorded named entries, emitted module relationships, the separate
 runtime, and graph analysis for unused source files, duplicate references, shared modules, and
 circular groups. Asset names use a deterministic transitive graph fingerprint, while manifest
 `sha256` fields identify final emitted bytes. Schema version 2 and its stylesheet fields are
-recorded in D-021. Output files from earlier builds are not deleted automatically because the
-output directory may contain user-managed files.
+recorded in D-021; later manifest changes are recorded in D-023. Output files from earlier builds
+are not deleted automatically because the output directory may contain user-managed files.
 
 ## D-019: Component composition, lazy children, reactive properties, and component-local ownership
 
@@ -256,8 +257,9 @@ The compiler retains CSS `@import` as a reference to a separately hashed stylesh
 edge in the manifest, and rejects cycles. Root stylesheet links follow depth-first module import
 order and are deduplicated per entrypoint. Relative `url()` assets resolve from the stylesheet,
 must stay inside the project root after canonicalization, and are copied under content hashes;
-data and HTTP(S) URLs remain unchanged. Schema version 2 adds entrypoint stylesheet lists and
-stylesheet/media records; manifest consumers must check the version before reading the new fields.
+data and HTTP(S) URLs remain unchanged. At Milestone 7, schema version 2 added entrypoint stylesheet
+lists and stylesheet/media records; Milestone 9's schema version 4 additions are described in D-023.
+Manifest consumers must check the version before reading version-specific fields.
 Development mode prints readable CSS, while production mode minifies before hashing.
 
 ## D-022: First-party SPA router and constrained static fallback
@@ -267,21 +269,35 @@ Development mode prints readable CSS, while production mode minifies before hash
 Keep routing in the separately maintained browser package `@myrid/router`. Add one explicit
 compiler-resolved graph node and one content-hashed ESM asset when an application imports it; the
 router depends on the existing `@myrid/runtime` asset. This is not general npm package resolution,
-and route modules remain statically imported in this milestone.
+and the Milestone 8 implementation used statically imported route modules. Milestone 9 extends the
+router with optional lazy loaders while retaining the same package boundary.
 
 Routes use root-relative static or `:parameter` patterns with exact segment counts. More literal
 segments take precedence; overlapping equal-precedence patterns are rejected. `RouterView` owns
 only the active route subtree and stages a route in a fresh owner before committing history and
 DOM replacement. A failed render disposes staged work and preserves the current view. Native
 anchors, `pushState`, `replaceState`, and `popstate` provide navigation; the application shell
-remains mounted. No manifest schema change is needed because the router uses an ordinary module
-record and dependency edge.
+remains mounted. The Milestone 8 router itself uses an ordinary module record and dependency edge;
+Milestone 9 separately extends the manifest for dynamic dependencies and direct stylesheet
+associations.
 
 Static deployment examples must reserve asset, API, and WebSocket namespaces before the document
 fallback. Only GET/HEAD document requests that accept HTML may receive `index.html`; missing assets
 must remain 404 responses. Revalidate the shell and manifest, allow immutable caching for hashed
 assets, and do not mark unhashed files immutable. The FastAPI code is a deployment example, not an
 official integration package.
+
+## D-023: Direct module stylesheet relationships in the manifest
+
+**Status: Settled — Milestone 9 manifest contract**
+
+Manifest schema version 4 adds an ordered `stylesheets` list of direct static stylesheet source IDs
+to each module. This records which module imported each global stylesheet and identifies the CSS
+asset associated with each CSS Module mapping dependency. Keep the list direct: derive a lazy
+module's stylesheet closure by walking its static `dependencies`, collecting each module's
+`stylesheets`, and following stylesheet `imports`. Do not serialize a second transitive lazy
+stylesheet closure. Version 3 manifests do not record direct module-to-global-stylesheet edges;
+consumers must accept schema version 4 to rely on these associations.
 
 ## Open questions to resolve with working examples
 

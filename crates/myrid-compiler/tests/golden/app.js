@@ -1,10 +1,11 @@
-import { createChildren as __myridCreateChildren, insert as __myridInsert, listen as __myridListen, mount as __myridMount, renderComponent as __myridRenderComponent } from "./runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js";
+import { loadModuleWithStyles as __myridLoadModuleWithStyles0 } from "./runtime.31c31d10ff08f1dfed1e2d2b2f5547da434d1e4c60a7858fadb0ed9aa8a39b0d.js";
+import { createChildren as __myridCreateChildren, insert as __myridInsert, listen as __myridListen, mount as __myridMount, renderComponent as __myridRenderComponent } from "./runtime.31c31d10ff08f1dfed1e2d2b2f5547da434d1e4c60a7858fadb0ed9aa8a39b0d.js";
 
-import { onCleanup, signal } from "./runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js";
-import { createRouter, Link, RouterView } from "./router.d840ee8b08733b9c2a30ed8fb1a15c3cc636f88fd3c0fef15137266344025edc.js";
-import Button from "./modules/src/components/Button.tsx.bf62326fb6d0f3ccc6c20f781ca085d29379882034535e9413c067ad78b72828.js";
-import { Card } from "./modules/src/components/Card.tsx.73199c60689c20c08976edfadff0573a0eadc66ed3edbead83e949a7585c40fd.js";
-import { CounterReadout } from "./modules/src/components/CounterReadout.tsx.073c92b5e74afb4fcd07726cd7b86be6af5dd03ca595896d745f8c0d5234861b.js";
+import { onCleanup, signal } from "./runtime.31c31d10ff08f1dfed1e2d2b2f5547da434d1e4c60a7858fadb0ed9aa8a39b0d.js";
+import { createRouter, Link, RouterView } from "./router.70a20287fb71d1f40e09ea7f1d5f4120f817fba67a3df7954f9c96f8a4c97a75.js";
+import Button from "./modules/src/components/Button.tsx.0055b7ce84c9ebfd745ee02bf00d573924d92250a56ae0ba086dc1dd29a82da6.js";
+import { Card } from "./modules/src/components/Card.tsx.d026bdf54bdab0f4d37984d82bd844a8116d0724196b8d1f4c99a25435c8b498.js";
+import { CounterReadout } from "./modules/src/components/CounterReadout.tsx.18aad54e7e6a3b7c43f37b5ba6f9458decb6317944b1755a289be9ad67317d5e.js";
 const __myridDocument = document;
 let routeCleanupCount = 0;
 let lastRouterError = "";
@@ -113,7 +114,11 @@ export function App() {
 		},
 		{
 			path: "/dashboard",
-			load: () => import("./modules/src/pages/Dashboard.tsx.df8c0c79741c25fb9f5d8d6764115f0a9fc91cf4191a124132e977cafa7e007c.js").then((module) => module.Dashboard)
+			load: () => __myridLoadModuleWithStyles0(["/assets/styles/ffe088a51d2c724a2c155389e33a5a0ef91b588bb0f4bf35064d8b4db8402599.css"], () => import("./modules/src/pages/Dashboard.tsx.ba5c731d724f702f29c9b0226707ebc299363cb57076b55dfe161a7722335ba6.js")).then((module) => module.Dashboard)
+		},
+		{
+			path: "/lazy-failure",
+			load: () => Promise.reject(new Error("lazy route load failed"))
 		}
 	], {
 		notFound: MissingPage,
@@ -186,5 +191,5 @@ return __myridMount(App, __myridTarget);
 export { __myridMountApp as mountApp };
 export default __myridMountApp();
 
-import { scheduleModulePreloads as __myridScheduleModulePreloads } from "./runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js";
-__myridScheduleModulePreloads(["/assets/runtime.0ba88cae253343fa5605dc1193d62de7d789cf42fc0417eccffed33631436539.js","/assets/modules/src/pages/Dashboard.tsx.df8c0c79741c25fb9f5d8d6764115f0a9fc91cf4191a124132e977cafa7e007c.js"],[],"adaptive");
+import { scheduleModulePreloads as __myridScheduleModulePreloads } from "./runtime.31c31d10ff08f1dfed1e2d2b2f5547da434d1e4c60a7858fadb0ed9aa8a39b0d.js";
+__myridScheduleModulePreloads(["/assets/modules/src/pages/Dashboard.tsx.ba5c731d724f702f29c9b0226707ebc299363cb57076b55dfe161a7722335ba6.js"],["/assets/styles/ffe088a51d2c724a2c155389e33a5a0ef91b588bb0f4bf35064d8b4db8402599.css"],"adaptive");

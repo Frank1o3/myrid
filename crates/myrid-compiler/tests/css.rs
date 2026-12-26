@@ -81,7 +81,7 @@ fn compiles_global_css_modules_imports_and_hashed_media_assets() {
     let manifest = project.manifest();
     build_project(&project.0).expect("repeat CSS build deterministically");
     assert_eq!(manifest, project.manifest());
-    assert_eq!(manifest["schema_version"], 3);
+    assert_eq!(manifest["schema_version"], 4);
     assert_eq!(
         manifest["entrypoints"]["app"]["stylesheets"]
             .as_array()

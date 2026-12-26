@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 from functools import partial
@@ -13,11 +14,22 @@ from urllib.parse import parse_qs, urlparse
 
 
 ROOT = Path(__file__).resolve().parents[1]
+BUILD_ASSETS = (ROOT / "examples" / "hello" / "dist" / "assets").resolve()
 result: list[str] = []
 finished = threading.Event()
 
 
 class Handler(SimpleHTTPRequestHandler):
+    def translate_path(self, path: str) -> str:
+        request_path = urlparse(path).path
+        if request_path.startswith("/assets/"):
+            relative = Path(request_path.removeprefix("/assets/"))
+            resolved = (BUILD_ASSETS / relative).resolve()
+            if resolved == BUILD_ASSETS or BUILD_ASSETS in resolved.parents:
+                return str(resolved)
+            return str(BUILD_ASSETS / "__invalid_asset_path__")
+        return super().translate_path(path)
+
     def do_GET(self) -> None:
         request = urlparse(self.path)
         if request.path == "/__myrid-smoke-result":
@@ -65,4 +77,9 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    if "--benchmark" in sys.argv[1:]:
+        arguments = [argument for argument in sys.argv[1:] if argument != "--benchmark"]
+        from run_browser_benchmark import main as benchmark_main
+
+        raise SystemExit(benchmark_main(arguments))
     raise SystemExit(main())

@@ -150,12 +150,29 @@ fn normalize_asset_base(config_path: &Path, value: &str) -> Result<String, Myrid
             "build.base must be an origin-relative path without query, fragment, or traversal",
         ));
     }
-    let normalized = trimmed.trim_matches('/');
+    let normalized = trimmed
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .map(encode_asset_base_segment)
+        .collect::<Vec<_>>()
+        .join("/");
     if normalized.is_empty() {
         Ok("/".to_owned())
     } else {
         Ok(format!("/{normalized}/"))
     }
+}
+
+fn encode_asset_base_segment(value: &str) -> String {
+    let mut encoded = String::new();
+    for byte in value.as_bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'_' | b'.' | b'~') {
+            encoded.push(char::from(*byte));
+        } else {
+            encoded.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    encoded
 }
 
 fn resolve_entry_path(
@@ -426,5 +443,57 @@ mod tests {
             format!("{error:?}").contains("must be an origin-relative path"),
             "{error:?}"
         );
+    }
+
+    #[test]
+    fn normalizes_and_encodes_asset_base_segments() {
+        let project = TestDirectory::new();
+        fs::write(
+            project.0.join("myrid.toml"),
+            "entry = \"src/main.tsx\"\n[build]\nbase = \"/my app/caf\u{00e9}//\"\n",
+        )
+        .expect("write project config");
+        fs::write(
+            project.0.join("src/main.tsx"),
+            "function App() { return <main />; }",
+        )
+        .expect("write entry");
+
+        let project = discover_project(&project.0).expect("discover normalized base");
+        assert_eq!(project.base, "/my%20app/caf%C3%A9/");
+    }
+
+    #[test]
+    fn rejects_ambiguous_and_unsafe_asset_base_paths() {
+        for base in [
+            "relative",
+            "//cdn.example/app",
+            "/app/%2e%2e",
+            "/app?x=1",
+            "/app#x",
+            "/app\\x",
+            "/../outside",
+        ] {
+            let project = TestDirectory::new();
+            fs::write(
+                project.0.join("myrid.toml"),
+                format!(
+                    "entry = \"src/main.tsx\"\n[build]\nbase = {}\n",
+                    toml::Value::String(base.to_owned())
+                ),
+            )
+            .expect("write project config");
+            fs::write(
+                project.0.join("src/main.tsx"),
+                "function App() { return <main />; }",
+            )
+            .expect("write entry");
+
+            let error = discover_project(&project.0).expect_err("reject unsafe base");
+            assert!(
+                error.to_string().contains("origin-relative path"),
+                "{base}: {error}"
+            );
+        }
     }
 }

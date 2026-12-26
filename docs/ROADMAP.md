@@ -125,7 +125,7 @@ new `myrid build` invocation.
 - [x] Add scoped Nginx and FastAPI static deployment examples that preserve real asset 404s and
   isolate `/api` and `/ws` paths.
 - [x] Document route matching, history, lifecycle/error semantics, deployment fallback, and cache
-  behavior without changing manifest schema version 2.
+  behavior for the then-current Milestone 8 schema version 2 build.
 
 **Status:** Implemented. Direct navigation and refresh are covered by the FastAPI response tests
 and Firefox smoke test; deployment examples use the documented `/assets`, `/api`, and `/ws`
@@ -133,12 +133,19 @@ boundaries. Lazy route loading is now supported while the existing route owner l
 
 ## Milestone 9 — Adaptive module delivery
 
-- Add benchmark fixtures, baseline measurements, and safe optimization passes.
-- Compare eager, progressive, and adaptive loading strategies.
-- Build-asset benchmark fixtures are implemented; browser timing and throttled-network measurements
-  remain in progress because this workspace has no browser automation driver.
+- [x] Analyze and rewrite constrained literal dynamic imports, preserve native ESM caching, and
+  reject project-root escapes; cover cycles and content-hash invalidation.
+- [x] Support eager, progressive, and adaptive preload policies, including configured public asset
+  bases, safe HTML attributes, and direct module-to-stylesheet links in manifest schema version 4.
+- [x] Preserve lazy route lifecycle semantics across loader failure/retry, competing navigations,
+  popstate, multiple RouterViews, and disposal during loading.
+- [x] Benchmark an eight-route application in Firefox with actual request/transfer records,
+  initial render and navigation completion measurements, cumulative resources, and controlled
+  fast, high-latency, and low-bandwidth profiles plus adaptive connection-signal cases.
+- [x] Run Milestone 1–8 regression suites and document benchmark methodology and results.
 
-**Exit criteria:** repeatable benchmarks, documented semantic guarantees, and tested fallbacks.
+**Status:** Implemented and verified. Benchmark timings are recorded for comparison and are not
+machine-dependent CI thresholds. See [`BENCHMARKING.md`](BENCHMARKING.md) for methods and results.
 
 ## Milestone 10 — FastAPI integration and developer ecosystem
 

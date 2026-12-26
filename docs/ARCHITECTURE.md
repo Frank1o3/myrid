@@ -132,8 +132,8 @@ auto-mount when imported.
 first-party package. A router import produces one graph node and one hashed `assets/router.*.js`
 asset per build, with a normal dependency on the runtime asset. The package uses native History API
 and URL primitives, keeps `RouterView`'s host mounted, and gives the active route subtree an
-independent runtime owner. This does not implement npm package resolution, a virtual DOM, or
-dynamic route chunks.
+independent runtime owner. Routes may use literal native dynamic imports through loader functions.
+This does not implement npm package resolution or a virtual DOM.
 
 Never require Node.js APIs in browser runtime packages.
 
@@ -164,14 +164,15 @@ fingerprint input. The manifest's `sha256` fields hash the final emitted bytes. 
 ordinary JavaScript ES modules and rely on the browser's native module loader for caching and cycle
 semantics.
 
-The version 3 manifest adds delivery settings and dynamic dependency relationships to the source module graph:
+Schema version 4 extends version 3 with direct stylesheet relationships while retaining the
+delivery settings and dynamic dependency relationships:
 
 | Field | Contents |
 | --- | --- |
-| `schema_version` | Integer schema version, currently `3`. |
-| `entrypoints` | Name to `{ module, file, stylesheets }` mapping. The `app` entry and its ordered root CSS files are referenced from `index.html`. |
-| `modules` | TypeScript source and CSS mapping module IDs, output file, final-byte SHA-256, static `dependencies`, `dynamic_dependencies`, re-exports, entry names, and a `shared` flag. |
-| `stylesheets` | Source ID, hashed CSS file and SHA-256, module flag/mapping ID, CSS `@import` IDs, copied `url()` assets, and reachable entry names. |
+| `schema_version` | Integer schema version, currently `4`. |
+| `entrypoints` | Name to `{ module, file, stylesheets }` mapping. The `app` entry and its ordered static root CSS files are referenced from `index.html`. |
+| `modules` | TypeScript source and CSS mapping module IDs, output file, final-byte SHA-256, static `dependencies`, `dynamic_dependencies`, ordered direct stylesheet source IDs, re-exports, entry names, and a `shared` flag. |
+| `stylesheets` | Source ID, hashed CSS file and SHA-256, module flag/mapping ID, CSS `@import` IDs, copied `url()` assets, and configured entries that load each stylesheet statically. |
 | `runtime` | `{ file, sha256 }` for the independent first-party runtime, or `null`. |
 | `base`, `delivery` | Normalized public asset base and selected global delivery mode. |
 | `analysis` | `unused_modules`, `duplicate_dependencies`, and `circular_dependencies`. |
@@ -180,6 +181,12 @@ Source IDs are normalized paths relative to the project root. The runtime and ro
 use the IDs `@myrid/runtime` and `@myrid/router`. The build leaves unrelated files in the output directory, including old assets
 from a prior layout; a clean deployment should publish only current manifest assets or build into a
 fresh output directory.
+
+`[build].base` is a normalized origin-relative public asset prefix, defaulting to `/`. Generated
+HTML links and preload URLs, manifest asset paths, and rewritten CSS media URLs use this prefix;
+module-to-module ESM imports remain relative. The base rejects traversal, query, and fragment
+segments, and generated HTML attribute values are escaped. A subpath deployment must configure the
+same prefix on its static host.
 
 The resolver supports explicit `.ts` and `.tsx` paths, extensionless `.ts` then `.tsx`, and index
 resolution in the order `index.ts` then `index.tsx`. Trailing-slash specifiers (such as `./dir/`)
@@ -237,11 +244,16 @@ hashed `assets/media/` files after project-root and symlink checks. Data and HTT
 unchanged; other schemes and invalid paths fail with CSS source locations.
 
 The emitted layout includes `assets/styles/<sha256>.css` and `assets/media/<sha256>.<ext>`. Manifest
-schema version 3 records ordered entrypoint stylesheet files, CSS import edges, CSS Module mapping
-module IDs, media assets, and final-byte hashes. CSS source maps remain future work. Lazy module
-stylesheets are associated with dynamic edges and are loaded before the imported component is
-rendered. A Tailwind-like utility system and CSS debugging/inspection tools are goals to explore,
-not prerequisites for this compiler milestone.
+schema version 4 records ordered entrypoint stylesheet files, direct module-to-stylesheet edges,
+CSS import edges, CSS Module mapping module IDs, media assets, and final-byte hashes. A lazy
+module's transitive stylesheet closure is derived by following its static module dependencies and
+each stylesheet's imports. A CSS Module dependency identifies its generated JavaScript mapping
+module, while the module's direct stylesheet list identifies the CSS asset. CSS source maps remain
+future work. Lazy module stylesheets are loaded
+alongside their native dynamic import, and the import does not resolve until both are ready. Failed
+stylesheet links and their cached failures are removed so a later navigation can retry. A
+Tailwind-like utility system and CSS debugging and inspection tools are goals to explore, not
+prerequisites for this compiler milestone.
 
 The development experience should eventually explain where a style came from, which selector or
 utility contributed it, and which compiled stylesheet contains it.
@@ -257,9 +269,11 @@ owner. The application shell and its shared state stay mounted.
 
 Route errors go to the configured `onError` callback. Failed setup cleans staged ownership and
 preserves the old view; a failed back/forward render restores the old URL. Unknown routes render
-the configured not-found component or an accessible default message. Components are synchronous
-and statically imported, so this milestone has no loading UI, nested layouts, guards, or route
-chunks. See [`ROUTING.md`](ROUTING.md) for the browser API and edge behavior.
+the configured not-found component or an accessible default message. Lazy route loaders keep the
+current view visible until a candidate module loads and renders, and newer navigations supersede
+older pending work. Multiple views share router-level navigation listeners and disposal of a view
+does not commit its pending route. Nested layouts and route guards remain unsupported. See
+[`ROUTING.md`](ROUTING.md) for the browser API and edge behavior.
 
 ## 8. Browser communication
 
@@ -320,4 +334,7 @@ Use TypeScript/TSX language support already provided by VS Code and TypeScript. 
 
 ## 12. Non-goals for the first vertical slice
 
-Do not initially implement SSR, a custom bytecode VM, a JavaScript engine, a custom TypeScript type checker, a custom network protocol, automatic obfuscation, a complete design system, adaptive network heuristics, or a full language server. Prove a small end-to-end client-side application first.
+Do not implement SSR, a custom bytecode VM, a JavaScript engine, a custom TypeScript type checker,
+a custom network protocol, automatic obfuscation, a complete design system, user-configurable
+adaptive heuristics, or a full language server as part of the current vertical slice. The current
+adaptive heuristic is an internal delivery policy, not an application extension API.

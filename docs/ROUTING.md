@@ -63,7 +63,7 @@ router can stage it before changing history or the active view.
 - `basePath` is an optional static pathname prefix. Route definitions stay relative to that
   prefix: with `basePath: "/console"`, route `/users/:id` matches `/console/users/42`.
   `router.href("/users/42")` resolves to `/console/users/42`. The router base path controls route
-  matching and navigation; generated asset URLs currently use the web origin root.
+  matching and navigation. Generated asset URLs follow `[build].base` (default `/`) independently.
 - Unknown paths produce a location with `status: "not-found"`. The optional `notFound` component
   receives that location. Without one, the outlet renders an accessible status paragraph.
 
@@ -100,10 +100,13 @@ owner-scoped listeners therefore end with that route. State owned by the applica
 available across route changes.
 
 Lazy route loaders return a component and are called only when their route is requested. The
-previous route stays visible while loading. Navigation commits its URL only after the component
-module loads and the route has rendered into a detached owner. Newer navigation invalidates older
-pending loads. Native ESM caching is retained. If a route loader fails, current route and URL stay
-unchanged for programmatic navigation.
+previous route stays visible while loading. The compiler derives CSS dependencies for literal lazy
+imports, starts loading those stylesheets alongside the module, and resolves the route loader only
+after both finish. Stylesheet requests are deduplicated; a failed stylesheet request can be retried
+on a later navigation. Navigation commits its URL only after the module and its styles load and the
+route has rendered into a detached owner. Newer navigation invalidates older pending loads. Native
+ESM caching is retained. If a route loader fails, current route and URL stay unchanged for
+programmatic navigation.
 
 If route setup throws or returns a non-`Node`, the candidate owner is disposed immediately, the
 existing DOM and current route remain active, and `onError(error, location)` is called. A failed
@@ -113,7 +116,9 @@ are caught and sent to `console.error`.
 
 `onError` is the route rendering and navigation failure reporting hook. There are no render-time
 retries, error-boundary components, or route guards. Route loaders are async and may use native
-dynamic imports.
+dynamic imports. The router deduplicates an in-flight load for the same route module; a rejected
+load can be retried on a later navigation. Multiple mounted `RouterView`s share router listeners.
+Disposal unregisters that view and prevents its pending navigation from committing into its host.
 
 ## Limits
 

@@ -69,6 +69,7 @@ struct ManifestModule {
     sha256: String,
     dependencies: Vec<String>,
     dynamic_dependencies: Vec<String>,
+    stylesheets: Vec<String>,
     reexports: Vec<String>,
     entrypoints: Vec<String>,
     shared: bool,
@@ -300,6 +301,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect();
+        let stylesheets = module_stylesheets(module);
         let reexports = module
             .dependencies
             .iter()
@@ -314,6 +316,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
             sha256: sha256(javascript.as_bytes()),
             dependencies,
             dynamic_dependencies,
+            stylesheets,
             reexports,
             shared: entrypoints.len() > 1,
             entrypoints,
@@ -376,7 +379,7 @@ pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, Myrid
         None
     };
     let manifest = Manifest {
-        schema_version: 3,
+        schema_version: 4,
         base: project.base.clone(),
         delivery: match project.delivery {
             crate::config::DeliveryMode::Adaptive => "adaptive",
@@ -482,6 +485,23 @@ fn static_module_dependencies<'a>(graph: &'a ProjectGraph, id: &str) -> Vec<&'a 
         .map(|dependency| &dependency.target)
         .collect::<BTreeSet<_>>()
         .into_iter()
+        .collect()
+}
+
+fn module_stylesheets(module: &SourceModule) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    module
+        .dependencies
+        .iter()
+        .filter(|edge| {
+            !edge.dynamic
+                && matches!(
+                    edge.kind,
+                    DependencyKind::GlobalStylesheet | DependencyKind::CssModule
+                )
+        })
+        .filter(|edge| seen.insert(edge.target.clone()))
+        .map(|edge| edge.target.clone())
         .collect()
 }
 
@@ -950,8 +970,14 @@ fn encode_url_component(value: &str) -> String {
 fn index_html(entry_asset: &str, stylesheets: &[String]) -> String {
     let stylesheet_links = stylesheets
         .iter()
-        .map(|asset| format!(" <link rel=\"stylesheet\" href=\"/{asset}\">\n"))
+        .map(|asset| {
+            format!(
+                " <link rel=\"stylesheet\" href=\"{}\">\n",
+                escape_html_attribute(&format!("/{asset}"))
+            )
+        })
         .collect::<String>();
+    let entry_asset = escape_html_attribute(&format!("/{entry_asset}"));
     format!(
         "<!doctype html>\n\
          <html lang=\"en\">\n\
@@ -963,8 +989,17 @@ fn index_html(entry_asset: &str, stylesheets: &[String]) -> String {
          </head>\n\
          <body>\n\
          \u{20}<div id=\"app\"></div>\n\
-         \u{20}<script type=\"module\" src=\"/{entry_asset}\"></script>\n\
+         \u{20}<script type=\"module\" src=\"{entry_asset}\"></script>\n\
          </body>\n\
          </html>\n"
     )
+}
+
+fn escape_html_attribute(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('\'', "&#39;")
 }

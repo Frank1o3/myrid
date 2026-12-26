@@ -1,10 +1,22 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const repository = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const arguments_ = process.argv.slice(2);
+
+if (!arguments_.includes("--assets-only")) {
+  const result = spawnSync(
+    "python3",
+    ["scripts/run-browser-smoke.py", "--benchmark", ...arguments_],
+    { cwd: repository, stdio: "inherit" },
+  );
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+}
+
 const temporary = mkdtempSync(join(tmpdir(), "myrid-delivery-benchmark-"));
 
 function write(root, relative, source) {
@@ -14,18 +26,14 @@ function write(root, relative, source) {
 }
 
 function createFixture(root, delivery) {
-  write(root, "myrid.toml", `entry = "src/main.tsx"\noutput = "dist"\n[build]\ndelivery = "${delivery}"\n`);
-  const imports = Array.from({ length: 8 }, (_, index) =>
-    `() => import("./routes/Route${index + 1}")`,
-  ).join(",");
-  write(root, "src/main.tsx", `import "./shell.css";\nexport const routes = [${imports}];\nfunction App() { return <main id="shell">Myrid benchmark</main>; }`);
-  write(root, "src/shared.ts", `export const sharedLabel = "shared route data";\n`);
-  write(root, "src/shell.css", `body { margin: 0; font-family: sans-serif; }\n`);
-  for (let index = 1; index <= 8; index += 1) {
-    const payload = "benchmark route payload ".repeat(index * 35);
-    write(root, `src/routes/Route${index}.tsx`, `import "./route${index}.css";\nimport { sharedLabel } from "../shared";\nexport function Route${index}() { return <section>${payload}{sharedLabel}</section>; }`);
-    write(root, `src/routes/route${index}.css`, `.route-${index} { padding: ${index}px; color: rgb(${index * 20} 40 80); }\n`);
-  }
+  write(
+    root,
+    "myrid.toml",
+    `entry = "src/main.tsx"\noutput = "dist"\n[build]\ndelivery = "${delivery}"\n`,
+  );
+  cpSync(join(repository, "examples", "benchmark", "src"), join(root, "src"), {
+    recursive: true,
+  });
 }
 
 function closure(manifest, roots) {
@@ -45,6 +53,19 @@ function assetBytes(root, assets) {
   return assets.reduce((sum, asset) => sum + readFileSync(join(root, "dist", asset.file)).byteLength, 0);
 }
 
+function stylesheetClosure(manifest, roots) {
+  const byId = new Map(manifest.stylesheets.map((stylesheet) => [stylesheet.id, stylesheet]));
+  const found = new Set();
+  const pending = [...roots];
+  while (pending.length > 0) {
+    const id = pending.pop();
+    if (found.has(id)) continue;
+    found.add(id);
+    for (const dependency of byId.get(id)?.imports ?? []) pending.push(dependency);
+  }
+  return [...found].map((id) => byId.get(id)).filter(Boolean);
+}
+
 try {
   for (const mode of ["eager", "progressive", "adaptive"]) {
     const root = join(temporary, mode);
@@ -57,16 +78,31 @@ try {
     const manifest = JSON.parse(readFileSync(join(root, "dist/manifest.json"), "utf8"));
     const app = manifest.entrypoints.app.module;
     const initial = closure(manifest, [app]);
-    if (manifest.runtime) initial.push(manifest.runtime);
+    if (
+      manifest.runtime
+      && !initial.some((module) => module.id === "@myrid/runtime")
+    ) initial.push(manifest.runtime);
     const lazy = manifest.modules.filter((module) =>
       manifest.modules.some((owner) => owner.dynamic_dependencies.includes(module.id)),
     );
     const eagerModules = closure(manifest, [...lazy.map((module) => module.id)]);
-    if (manifest.runtime) eagerModules.push(manifest.runtime);
+    const initialModuleIds = new Set(initial.map((module) => module.id).filter(Boolean));
+    const routeModules = eagerModules.filter((module) =>
+      !initialModuleIds.has(module.id) && module.id !== "@myrid/runtime",
+    );
     const initialCss = manifest.entrypoints.app.stylesheets.map((file) => ({ file }));
-    const lazyCss = manifest.stylesheets.filter((sheet) =>
-      sheet.id.includes("/routes/route"),
-    ).map((sheet) => ({ file: sheet.file }));
+    const initialCssIds = new Set(
+      manifest.stylesheets
+        .filter((stylesheet) => initialCss.some((asset) => asset.file === stylesheet.file))
+        .map((stylesheet) => stylesheet.id),
+    );
+    const initialCssClosure = new Set(
+      stylesheetClosure(manifest, [...initialCssIds]).map((stylesheet) => stylesheet.id),
+    );
+    const lazyCss = stylesheetClosure(
+      manifest,
+      eagerModules.flatMap((module) => module.stylesheets ?? []),
+    ).filter((stylesheet) => !initialCssClosure.has(stylesheet.id));
     const cases = mode === "adaptive"
       ? [["fast-4g", true], ["high-latency", false], ["save-data", false], ["information-unavailable", false]]
       : [["configured", mode === "eager"]];
@@ -78,11 +114,11 @@ try {
         initialJavaScriptBytes: assetBytes(root, initial),
         initialCssRequests: initialCss.length,
         initialCssBytes: assetBytes(root, initialCss),
-        idlePreloadRequests: preload ? eagerModules.length + lazyCss.length : 0,
-        allRouteJavaScriptBytes: assetBytes(root, eagerModules),
+        idlePreloadRequests: preload ? routeModules.length + lazyCss.length : 0,
+        allRouteJavaScriptBytes: assetBytes(root, routeModules),
         allRouteCssBytes: assetBytes(root, lazyCss),
         dynamicRouteCount: lazy.length,
-        note: "Build-asset baseline; browser timing and network throttling require a browser driver.",
+        note: "Build-asset output only; run the default browser benchmark for observed transfers and timings.",
       }));
     }
   }

@@ -1,0 +1,23 @@
+.page {
+  border: 1px solid #d1d5db;
+  padding: 1rem;
+}
+
+.page > p:last-of-type {
+  max-width: 68ch;
+  line-height: 1.75;
+  column-count: 2;
+  column-gap: 2rem;
+}
+
+.page h2 {
+  color: #047857;
+  border-bottom: 1px solid #a7f3d0;
+  padding-bottom: 0.5rem;
+}
+
+@media (max-width: 44rem) {
+  .page > p:last-of-type {
+    column-count: 1;
+  }
+}

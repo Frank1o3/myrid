@@ -21,6 +21,14 @@ Myrid aims to combine an expressive component-development experience with a comp
 
 Myrid is not React-compatible and does not intend to reproduce React's runtime architecture. It uses standard TSX syntax so developers can reuse existing TypeScript language tooling.
 
+## AI-assisted development
+
+Myrid is developed with substantial AI assistance. AI tools and agents are used throughout the development process, including implementation, debugging, research, and documentation.
+
+The project maintainer establishes the project's goals, architectural direction, and development priorities, and is responsible for reviewing and accepting changes.
+
+AI-generated contributions are not assumed to be correct. Implementation quality is evaluated against the project's architectural requirements, documented behavior, and available tests.
+
 ## Proposed repository layout
 
 ```text

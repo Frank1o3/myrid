@@ -1,0 +1,41 @@
+.header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+.bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-block: 16px;
+}
+
+.brand {
+  font-size: 1.3rem;
+  font-weight: 800;
+  color: var(--accent);
+}
+
+.nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  font-size: .9rem;
+}
+
+.nav a:hover,
+.active a {
+  color: var(--accent);
+}
+
+.footer {
+  margin-top: 80px;
+  padding-block: 24px;
+  border-top: 1px solid var(--line);
+  font-size: .8rem;
+}

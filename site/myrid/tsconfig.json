@@ -5,7 +5,11 @@
     "moduleResolution": "bundler",
     "jsx": "preserve",
     "strict": true,
-    "noEmit": true
+    "noEmit": true,
+    "preserveSymlinks": true
   },
-  "include": ["frontend/**/*.ts", "frontend/**/*.tsx"]
+  "include": [
+    "frontend/**/*.ts",
+    "frontend/**/*.tsx"
+  ]
 }

@@ -1,0 +1,14 @@
+.page {
+  padding-top: 48px;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 16px;
+}
+
+.grid h2 {
+  margin-top: 0;
+  font-size: 1.15rem;
+}

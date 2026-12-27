@@ -1,28 +1,15 @@
-import "./styles/site.css";
-import { SiteHeader, SiteFooter } from "./components/SiteChrome";
-import { HeroSection } from "./sections/HeroSection";
-import {
-  WhySection,
-  ArchitectureSection,
-  PackagesSection,
-  StatusSection,
-  GettingStartedSection,
-} from "./sections/InfoSections";
+import "@myrid/ui/styles.css";
+import "./styles/global.css";
+import { RouterView } from "@myrid/router";
+import { router } from "./router";
+import { Header, Footer } from "./components/Layout";
 
 export function App() {
   return (
-    <div className="site-shell">
-      <a className="skip-link" href="#main-content">Skip to content</a>
-      <SiteHeader />
-      <main id="main-content">
-        <HeroSection />
-        <WhySection />
-        <ArchitectureSection />
-        <PackagesSection />
-        <StatusSection />
-        <GettingStartedSection />
-      </main>
-      <SiteFooter />
+    <div>
+      <Header />
+      <main className="wrap"><RouterView router={router} /></main>
+      <Footer />
     </div>
   );
 }

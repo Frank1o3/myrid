@@ -1,0 +1,43 @@
+.page {
+  max-width: 760px;
+  margin: 0 auto;
+  padding-top: 48px;
+}
+
+.page section {
+  margin-bottom: 10px;
+}
+
+.page section button {
+  padding: 14px 18px;
+  text-align: start;
+}
+
+.code {
+  overflow-x: auto;
+  padding: 22px;
+  border-radius: 14px;
+  background: #0e1718;
+  color: #e5ece3;
+  font: .85rem/1.8 monospace;
+}
+
+.block {
+  position: relative;
+}
+
+.block .code {
+  padding-top: 48px;
+}
+
+.copy {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  padding: 4px 12px;
+  border: 1px solid #385050;
+  border-radius: 8px;
+  background: #172323;
+  color: #e5ece3;
+  cursor: pointer;
+}

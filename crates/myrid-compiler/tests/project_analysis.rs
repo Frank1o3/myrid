@@ -5,8 +5,9 @@ use std::{
 };
 
 use myrid_compiler::{
-    ProjectAnalysis, ProjectAnalysisFailure, analyze_project,
+    ProjectAnalysis, ProjectAnalysisFailure,
     analysis::{AnalysisPhase, DiagnosticSeverity, SourceKind},
+    analyze_project,
 };
 
 static NEXT_TEST_DIR: AtomicU64 = AtomicU64::new(0);
@@ -47,7 +48,10 @@ impl Drop for TestProject {
     }
 }
 
-fn module<'a>(analysis: &'a ProjectAnalysis, id: &str) -> &'a myrid_compiler::ProjectModuleAnalysis {
+fn module<'a>(
+    analysis: &'a ProjectAnalysis,
+    id: &str,
+) -> &'a myrid_compiler::ProjectModuleAnalysis {
     analysis
         .module(id)
         .unwrap_or_else(|| panic!("missing analyzed module `{id}`"))
@@ -206,10 +210,7 @@ fn analyzes_multiple_modules_with_imports_exports_and_source_kinds() {
         "src/typed.ts",
         "export const typed: number = 1;\nexport function add(left: number, right: number) { return left + right; }\n",
     );
-    project.write(
-        "src/view.tsx",
-        "export const view = <span>view</span>;\n",
-    );
+    project.write("src/view.tsx", "export const view = <span>view</span>;\n");
     project.write("src/legacy.js", "export const legacy = 'legacy';\n");
     project.write("src/modern.mjs", "export const modern = 'modern';\n");
     project.write(
@@ -274,9 +275,8 @@ fn analyzes_multiple_modules_with_imports_exports_and_source_kinds() {
 
 #[test]
 fn handles_multiple_entrypoints_and_shared_dependencies() {
-    let project = TestProject::new(
-        "entry = \"src/main.tsx\"\n[entries]\nadmin = \"src/admin.ts\"\n",
-    );
+    let project =
+        TestProject::new("entry = \"src/main.tsx\"\n[entries]\nadmin = \"src/admin.ts\"\n");
     project.write(
         "src/main.tsx",
         "import { shared } from './shared';\nexport const appValue = shared;\nexport function App() { return <main>{appValue}</main>; }\n",
@@ -375,10 +375,7 @@ fn keeps_module_local_symbols_and_unused_candidates_scoped_to_their_module() {
             .line,
         2
     );
-    assert!(a.analysis.unused_local_declarations[0]
-        .symbol
-        .index()
-        < a.analysis.symbols.len());
+    assert!(a.analysis.unused_local_declarations[0].symbol.index() < a.analysis.symbols.len());
     assert!(b.analysis.unused_local_declarations.is_empty());
     assert!(analysis.summary.unused_local_declarations >= 1);
     assert_summary_matches_modules(&analysis);
@@ -455,7 +452,13 @@ fn records_semantic_failures_without_losing_other_module_results() {
             .as_deref(),
         Some("valid")
     );
-    assert!(module(&analysis, "src/main.tsx").analysis.declarations.len() >= 2);
+    assert!(
+        module(&analysis, "src/main.tsx")
+            .analysis
+            .declarations
+            .len()
+            >= 2
+    );
     assert!(analysis.has_errors());
     assert_summary_matches_modules(&analysis);
 }
@@ -519,7 +522,10 @@ fn returns_deterministic_report_data() {
         .find(|reference| reference.name == "missingGlobal")
         .expect("missingGlobal is unresolved");
     assert_eq!(
-        result_info.analysis.reference(unresolved.id).map(|r| &r.name),
+        result_info
+            .analysis
+            .reference(unresolved.id)
+            .map(|r| &r.name),
         Some(&"missingGlobal".to_owned())
     );
     assert_eq!(
@@ -551,9 +557,12 @@ fn reports_configuration_errors_before_module_analysis() {
 fn runs_against_the_existing_hello_example() {
     let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/hello");
     let analysis = analyze_project(&example).expect("analyze hello example");
-    assert_eq!(analysis.root, example.canonicalize().expect("canonical hello"));
+    assert_eq!(
+        analysis.root,
+        example.canonicalize().expect("canonical hello")
+    );
     assert!(analysis.failures.is_empty());
-    assert!(analysis.has_errors() == false);
+    assert!(!analysis.has_errors());
     let main = module(&analysis, "src/main.tsx");
     assert_eq!(main.source_kind, SourceKind::Tsx);
     assert_eq!(main.entrypoints, ["app"]);

@@ -7,7 +7,9 @@
     "typecheck": "tsc --project tsconfig.json"
   },
   "dependencies": {
-    "@myrid/runtime": "file:../../packages/myrid-runtime"
+    "@myrid/runtime": "file:../../packages/myrid-runtime",
+    "@myrid/router": "file:../../packages/myrid-router",
+    "@myrid/ui": "file:../../packages/myrid-ui"
   },
   "devDependencies": {
     "typescript": "7.1.2"

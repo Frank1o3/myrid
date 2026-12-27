@@ -1,0 +1,39 @@
+.demo {
+  max-width: 420px;
+  margin: 56px auto;
+  padding: 28px;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.demo h2 {
+  margin-top: 0;
+}
+
+.value {
+  display: block;
+  font: 700 4rem/1.2 monospace;
+  color: var(--accent);
+}
+
+.actions {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.actions button {
+  padding: 9px 18px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.actions button:hover {
+  border-color: var(--accent);
+}

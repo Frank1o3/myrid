@@ -1,0 +1,147 @@
+:root {
+  color-scheme: dark;
+  --bg: #0b1112;
+  --card: #121d1d;
+  --text: #edf4ec;
+  --muted: #9baea4;
+  --line: #263636;
+  --accent: #c7f36b;
+  --ink: #19230d;
+  --myrid-color-surface: var(--card);
+  --myrid-color-raised: #172323;
+  --myrid-color-text: var(--text);
+  --myrid-color-border: var(--line);
+  --myrid-color-primary: var(--accent);
+  --myrid-radius: 14px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #f4f5ef;
+    --card: #fffefa;
+    --text: #1c2820;
+    --muted: #5c6b61;
+    --line: #dde3d8;
+    --accent: #4f7020;
+    --ink: #fff;
+    --myrid-color-raised: #ecefe7;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: radial-gradient(ellipse at top, rgba(164, 216, 91, .1), transparent 40rem), var(--bg);
+  color: var(--text);
+  font: 16px/1.7 system-ui, sans-serif;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+h1,
+h2 {
+  line-height: 1.1;
+  letter-spacing: -.04em;
+}
+
+h2 {
+  margin-top: 56px;
+}
+
+p {
+  color: var(--muted);
+}
+
+.wrap {
+  width: min(1040px, calc(100% - 40px));
+  margin-inline: auto;
+}
+
+/* FAQ slide: panels stay in layout and collapse to zero height */
+.myrid-accordion {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card);
+}
+
+.myrid-accordion__trigger {
+  border: 0;
+  background: transparent;
+}
+
+.myrid-accordion__panel {
+  display: grid;
+  grid-template-rows: 1fr;
+  padding: 0;
+}
+
+.myrid-accordion__panel[hidden] {
+  display: grid;
+  grid-template-rows: 0fr;
+  visibility: hidden;
+}
+
+.myrid-accordion__panel>p {
+  min-height: 0;
+  overflow: hidden;
+  margin: 0;
+  padding: 0 18px;
+  line-height: 2.6;
+}
+
+h1,
+h2,
+p {
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .myrid-accordion__panel {
+    transition: grid-template-rows .3s ease, visibility .3s;
+  }
+
+  [data-myrid-router-view]>div {
+    animation: rise .4s ease both;
+  }
+
+  .myrid-tabs [role="tabpanel"]:not([hidden]) {
+    animation: rise .3s ease both;
+  }
+
+  .myrid-card {
+    animation: rise .5s ease backwards;
+    transition: translate .2s, border-color .2s;
+  }
+
+  .myrid-card:nth-child(2) {
+    animation-delay: .08s;
+  }
+
+  .myrid-card:nth-child(3) {
+    animation-delay: .16s;
+  }
+
+  .myrid-card:nth-child(n+4) {
+    animation-delay: .24s;
+  }
+
+  .myrid-card:hover {
+    translate: 0 -4px;
+    border-color: var(--accent);
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}

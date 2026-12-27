@@ -5,9 +5,9 @@
   "files.trimTrailingWhitespace": true,
   // Keep generated output and dependency trees out of normal navigation.
   "files.exclude": {
-    "**/target": false,
+    "**/target": true,
     "**/node_modules": true,
-    "**/dist": false
+    "**/dist": true
   },
   "search.exclude": {
     "**/target": true,

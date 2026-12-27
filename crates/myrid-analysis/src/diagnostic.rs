@@ -2,10 +2,12 @@
 
 use std::{error::Error, fmt};
 
+use serde::Serialize;
+
 use crate::SourceSpan;
 
 /// The phase that produced a diagnostic or failed analysis.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub enum AnalysisPhase {
     /// Parsing source text into an AST.
     Parse,
@@ -23,7 +25,7 @@ impl fmt::Display for AnalysisPhase {
 }
 
 /// The severity of an owned analysis diagnostic.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub enum DiagnosticSeverity {
     /// Advice for improving the reported source.
     Advice,
@@ -34,7 +36,7 @@ pub enum DiagnosticSeverity {
 }
 
 /// An owned label attached to a diagnostic.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DiagnosticLabel {
     /// Optional explanation for the labeled range.
     pub message: Option<String>,
@@ -45,7 +47,7 @@ pub struct DiagnosticLabel {
 }
 
 /// An owned diagnostic converted from parser or semantic analysis.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct AnalysisDiagnostic {
     /// Diagnostic severity.
     pub severity: DiagnosticSeverity,
@@ -75,7 +77,7 @@ impl AnalysisDiagnostic {
 }
 
 /// An error that prevented a module from being analyzed.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct AnalysisError {
     /// Phase in which analysis failed.
     pub phase: AnalysisPhase,

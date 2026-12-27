@@ -2,10 +2,12 @@
 
 use std::{fmt, path::Path};
 
+use serde::Serialize;
+
 use oxc_span::SourceType;
 
 /// A supported source language for module analysis.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub enum SourceKind {
     /// Standard TypeScript (`.ts`).
     TypeScript,
@@ -79,7 +81,7 @@ impl fmt::Display for SourceKind {
 }
 
 /// A one-based location in source text.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub struct SourceLocation {
     /// One-based line number.
     pub line: usize,
@@ -88,7 +90,7 @@ pub struct SourceLocation {
 }
 
 /// A byte span together with its owned start and end source locations.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub struct SourceSpan {
     /// Inclusive byte offset where the span starts.
     pub start: usize,

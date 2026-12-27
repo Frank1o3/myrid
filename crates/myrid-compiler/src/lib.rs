@@ -9,8 +9,13 @@ mod hash;
 mod module;
 mod npm;
 mod output;
+mod project_analysis;
 mod tsx;
 
 pub use error::{MyridError, SourceLocation};
 pub use myrid_analysis as analysis;
 pub use output::{BuildReport, CheckReport, OutputInfo, build_project, check_project, output_info};
+pub use project_analysis::{
+    ProjectAnalysis, ProjectAnalysisFailure, ProjectAnalysisSummary, ProjectDiagnosticSummary,
+    ProjectEntrypoint, ProjectModuleAnalysis, analyze_project,
+};

@@ -2,12 +2,14 @@
 
 use std::fmt;
 
+use serde::Serialize;
+
 use crate::{AnalysisDiagnostic, SourceKind, SourceSpan};
 
 macro_rules! define_id {
     ($(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
-        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
         pub struct $name(u32);
 
         impl $name {
@@ -43,7 +45,7 @@ define_id!(
 );
 
 /// The kind of a variable declaration.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub enum VariableKind {
     /// `var`
     Var,
@@ -71,7 +73,7 @@ impl VariableKind {
 }
 
 /// The declaration category of a local symbol or top-level declaration.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub enum DeclarationKind {
     /// A variable binding, including destructured bindings.
     Variable(VariableKind),
@@ -117,7 +119,7 @@ impl DeclarationKind {
 }
 
 /// The syntax category of an import specifier.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub enum ImportSpecifierKind {
     /// `import name from "source"`
     Default,
@@ -128,7 +130,7 @@ pub enum ImportSpecifierKind {
 }
 
 /// An owned import specifier binding.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ImportSpecifier {
     /// Default, namespace, or named specifier syntax.
     pub kind: ImportSpecifierKind,
@@ -145,7 +147,7 @@ pub struct ImportSpecifier {
 }
 
 /// An owned ESM import declaration.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ImportDeclaration {
     /// Source range of the entire import declaration.
     pub span: SourceSpan,
@@ -158,7 +160,7 @@ pub struct ImportDeclaration {
 }
 
 /// The syntax category of an export entry.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 pub enum ExportKind {
     /// `export const foo = ...` and other declarations exported inline.
     Declaration,
@@ -177,7 +179,7 @@ pub enum ExportKind {
 }
 
 /// An owned exported name or re-export entry.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Export {
     /// Source range of the exporting declaration or specifier.
     pub span: SourceSpan,
@@ -200,7 +202,7 @@ pub struct Export {
 }
 
 /// An owned top-level declaration binding in the module body.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct TopLevelDeclaration {
     /// Stable ID of this declaration in [`ModuleAnalysis::declarations`].
     pub id: DeclarationId,
@@ -221,7 +223,7 @@ pub struct TopLevelDeclaration {
 }
 
 /// An owned local symbol discovered by semantic analysis.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct LocalSymbol {
     /// Stable ID of this symbol in [`ModuleAnalysis::symbols`].
     pub id: SymbolId,
@@ -255,7 +257,7 @@ impl LocalSymbol {
 }
 
 /// Owned flags describing how an identifier reference is used.
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq, Serialize)]
 pub struct ReferenceFlags {
     /// The referenced value is read.
     pub read: bool,
@@ -306,7 +308,7 @@ impl ReferenceFlags {
 }
 
 /// An owned identifier reference in the module.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct Reference {
     /// Stable ID of this reference in [`ModuleAnalysis::references`].
     pub id: ReferenceId,
@@ -333,7 +335,7 @@ impl Reference {
 }
 
 /// An owned identifier reference that did not resolve to a module-local symbol.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct UnresolvedReference {
     /// ID of the corresponding entry in [`ModuleAnalysis::references`].
     pub id: ReferenceId,
@@ -346,7 +348,7 @@ pub struct UnresolvedReference {
 }
 
 /// A conservatively identified unused local declaration.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct UnusedDeclaration {
     /// Symbol declared but not referenced.
     pub symbol: SymbolId,
@@ -363,7 +365,7 @@ pub struct UnusedDeclaration {
 /// Owned result of analyzing a single module.
 ///
 /// The model contains no borrowed Oxc AST nodes, parser references, or source lifetimes.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct ModuleAnalysis {
     /// Source kind used to parse the module.
     pub source_kind: SourceKind,

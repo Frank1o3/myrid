@@ -28,6 +28,37 @@ pub(crate) struct ProjectGraph {
     pub(crate) unused_modules: Vec<String>,
 }
 
+pub(crate) struct AnalysisGraph {
+    pub(crate) graph: ProjectGraph,
+    pub(crate) failures: Vec<GraphFailure>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct GraphFailure {
+    pub(crate) module: String,
+    pub(crate) path: PathBuf,
+    pub(crate) message: String,
+}
+
+struct GraphIssues {
+    strict: bool,
+    failures: Vec<GraphFailure>,
+}
+
+impl GraphIssues {
+    fn record(&mut self, module: &str, path: &Path, error: MyridError) -> Result<(), MyridError> {
+        if self.strict {
+            return Err(error);
+        }
+        self.failures.push(GraphFailure {
+            module: module.to_owned(),
+            path: path.to_path_buf(),
+            message: error.to_string(),
+        });
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct SourceModule {
     pub(crate) path: PathBuf,
@@ -67,6 +98,31 @@ struct ImportReference {
 
 /// Build the reachable module graph for a discovered project.
 pub(crate) fn build_graph(project: &DiscoveredProject) -> Result<ProjectGraph, MyridError> {
+    let (mut graph, issues) = build_graph_inner(project, true)?;
+    debug_assert!(issues.failures.is_empty());
+    let all_sources = scan_project_sources(&project.root_path, &project.output_path)?;
+    graph.unused_modules = all_sources
+        .difference(&graph.modules.keys().cloned().collect())
+        .cloned()
+        .collect();
+    Ok(graph)
+}
+
+/// Build the reachable module graph for project analysis, collecting module-local failures.
+pub(crate) fn build_analysis_graph(
+    project: &DiscoveredProject,
+) -> Result<AnalysisGraph, MyridError> {
+    let (graph, issues) = build_graph_inner(project, false)?;
+    Ok(AnalysisGraph {
+        graph,
+        failures: issues.failures,
+    })
+}
+
+fn build_graph_inner(
+    project: &DiscoveredProject,
+    strict: bool,
+) -> Result<(ProjectGraph, GraphIssues), MyridError> {
     let entrypoints = project
         .entrypoints
         .iter()
@@ -79,9 +135,13 @@ pub(crate) fn build_graph(project: &DiscoveredProject) -> Result<ProjectGraph, M
         stylesheets: BTreeMap::new(),
         unused_modules: Vec::new(),
     };
+    let mut issues = GraphIssues {
+        strict,
+        failures: Vec::new(),
+    };
 
     for path in project.entrypoints.values() {
-        visit_module(&mut graph, path)?;
+        visit_module(&mut graph, path, &mut issues)?;
     }
     let packages = [
         RUNTIME_MODULE_ID,
@@ -97,27 +157,43 @@ pub(crate) fn build_graph(project: &DiscoveredProject) -> Result<ProjectGraph, M
                 .iter()
                 .any(|dependency| dependency.target == package)
         }) && !graph.modules.contains_key(package)
+            && let Err(error) = visit_first_party_package(&mut graph, package)
         {
-            visit_first_party_package(&mut graph, package)?;
+            issues.record(package, Path::new(package), error)?;
         }
     }
-
-    let all_sources = scan_project_sources(&project.root_path, &project.output_path)?;
-    graph.unused_modules = all_sources
-        .difference(&graph.modules.keys().cloned().collect())
-        .cloned()
-        .collect();
-    Ok(graph)
+    Ok((graph, issues))
 }
 
-fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridError> {
+fn visit_module(
+    graph: &mut ProjectGraph,
+    path: &Path,
+    issues: &mut GraphIssues,
+) -> Result<String, MyridError> {
     let id = module_id(&graph.root, path)?;
     if graph.modules.contains_key(&id) {
         return Ok(id);
     }
 
-    let source = fs::read_to_string(path).map_err(|error| MyridError::io(path, error))?;
-    let (references, has_jsx) = parse_import_references(path, &source)?;
+    let source = match fs::read_to_string(path) {
+        Ok(source) => source,
+        Err(error) => {
+            issues.record(&id, path, MyridError::io(path, error))?;
+            return Ok(id);
+        }
+    };
+    let parsed = match parse_import_references_detailed(path, &source) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            issues.record(&id, path, error)?;
+            return Ok(id);
+        }
+    };
+    if let Some(error) = parsed.error {
+        issues.record(&id, path, error)?;
+    }
+    let references = parsed.references;
+    let has_jsx = parsed.has_jsx;
     graph.modules.insert(
         id.clone(),
         SourceModule {
@@ -133,44 +209,63 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
     let mut dependencies = Vec::with_capacity(references.len() + 1);
     for reference in references {
         if reference.type_only {
-            let source = graph.modules[&id].source.as_str();
             if reference.specifier.ends_with(".css") {
-                if reference.specifier != UI_STYLESHEET_ID {
-                    resolve_stylesheet_import(
+                if reference.specifier != UI_STYLESHEET_ID
+                    && let Err(error) = resolve_stylesheet_import(
                         &graph.root,
                         path,
                         &reference.specifier,
                         &reference.span,
-                        source,
-                    )?;
+                        graph.modules[&id].source.as_str(),
+                    )
+                {
+                    issues.record(&id, path, error)?;
                 }
-            } else if !is_first_party_specifier(&reference.specifier) {
-                resolve_module_import(
+            } else if !is_first_party_specifier(&reference.specifier)
+                && let Err(error) = resolve_module_import(
                     &graph.root,
                     path,
                     &reference.specifier,
                     &reference.span,
-                    source,
+                    graph.modules[&id].source.as_str(),
                     true,
-                )?;
+                )
+            {
+                issues.record(&id, path, error)?;
             }
             continue;
         }
         let (target, kind) = match reference.kind {
             DependencyKind::Module if is_first_party_specifier(&reference.specifier) => {
-                visit_first_party_package(graph, &reference.specifier)?;
+                if let Err(error) = visit_first_party_package(graph, &reference.specifier) {
+                    issues.record(&id, path, error)?;
+                    continue;
+                }
                 (reference.specifier.clone(), DependencyKind::Module)
             }
             DependencyKind::Module => {
-                let resolved = resolve_module_import(
+                let resolved = match resolve_module_import(
                     &graph.root,
                     path,
                     &reference.specifier,
                     &reference.span,
                     graph.modules[&id].source.as_str(),
                     reference.type_only,
-                )?;
-                (visit_module(graph, &resolved)?, DependencyKind::Module)
+                ) {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        issues.record(&id, path, error)?;
+                        continue;
+                    }
+                };
+                let target = match visit_module(graph, &resolved, issues) {
+                    Ok(target) => target,
+                    Err(error) => {
+                        issues.record(&id, path, error)?;
+                        continue;
+                    }
+                };
+                (target, DependencyKind::Module)
             }
             DependencyKind::GlobalStylesheet | DependencyKind::CssModule => {
                 let source = graph.modules[&id].source.clone();
@@ -179,18 +274,30 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
                 {
                     visit_ui_stylesheet(graph)
                 } else {
-                    let resolved = resolve_stylesheet_import(
+                    let resolved = match resolve_stylesheet_import(
                         &graph.root,
                         path,
                         &reference.specifier,
                         &reference.span,
                         &source,
-                    )?;
-                    visit_stylesheet(
+                    ) {
+                        Ok(resolved) => resolved,
+                        Err(error) => {
+                            issues.record(&id, path, error)?;
+                            continue;
+                        }
+                    };
+                    match visit_stylesheet(
                         graph,
                         &resolved,
                         reference.kind == DependencyKind::CssModule,
-                    )?
+                    ) {
+                        Ok(target) => target,
+                        Err(error) => {
+                            issues.record(&id, path, error)?;
+                            continue;
+                        }
+                    }
                 };
                 let resolved = graph
                     .stylesheets
@@ -380,11 +487,27 @@ fn resolve_package_file(importer: &str, specifier: &str) -> Option<String> {
     }
 }
 
+struct ParsedImportReferences {
+    references: Vec<ImportReference>,
+    has_jsx: bool,
+    error: Option<MyridError>,
+}
+
 fn parse_import_references(
     path: &Path,
     source: &str,
 ) -> Result<(Vec<ImportReference>, bool), MyridError> {
-    let allocator = Allocator::default();
+    let parsed = parse_import_references_detailed(path, source)?;
+    if let Some(error) = parsed.error {
+        return Err(error);
+    }
+    Ok((parsed.references, parsed.has_jsx))
+}
+
+fn parse_import_references_detailed(
+    path: &Path,
+    source: &str,
+) -> Result<ParsedImportReferences, MyridError> {
     let source_type = source_type(path).ok_or_else(|| {
         MyridError::config(
             path,
@@ -392,43 +515,52 @@ fn parse_import_references(
             "only project-local .ts, .tsx, .js, and .mjs modules are supported",
         )
     })?;
+    let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, source_type).parse();
+    let mut error = None;
     if let Some(diagnostic) = parsed.diagnostics.first() {
         let location = diagnostic
             .labels
             .first()
             .map(|label| source_location(source, label.offset() as usize));
-        return Err(MyridError::source(
-            path,
-            location,
-            diagnostic.message.to_string(),
-        ));
-    }
-    if parsed.fatal_error {
-        return Err(MyridError::source(
-            path,
-            None,
-            "the TypeScript parser could not recover from this input",
-        ));
+        set_parse_error(
+            &mut error,
+            MyridError::source(path, location, diagnostic.message.to_string()),
+        );
+    } else if parsed.fatal_error {
+        set_parse_error(
+            &mut error,
+            MyridError::source(
+                path,
+                None,
+                "the TypeScript parser could not recover from this input",
+            ),
+        );
     }
 
     let mut restrictions = ModuleRestrictions::default();
     restrictions.visit_program(&parsed.program);
     if let Some(span) = restrictions.unsupported_dynamic {
-        return Err(source_error(
-            path,
-            source,
-            span.start as usize,
-            "dynamic imports require a literal string path and no import options",
-        ));
+        set_parse_error(
+            &mut error,
+            source_error(
+                path,
+                source,
+                span.start as usize,
+                "dynamic imports require a literal string path and no import options",
+            ),
+        );
     }
     if let Some(span) = restrictions.commonjs {
-        return Err(source_error(
-            path,
-            source,
-            span.start as usize,
-            "CommonJS `require` and `exports` are not supported; use browser ESM imports and exports",
-        ));
+        set_parse_error(
+            &mut error,
+            source_error(
+                path,
+                source,
+                span.start as usize,
+                "CommonJS `require` and `exports` are not supported; use browser ESM imports and exports",
+            ),
+        );
     }
 
     let mut references = Vec::new();
@@ -436,12 +568,16 @@ fn parse_import_references(
         match statement {
             Statement::ImportDeclaration(import) => {
                 if import.phase.is_some() || import.with_clause.is_some() {
-                    return Err(source_error(
-                        path,
-                        source,
-                        import.span.start as usize,
-                        "phased and attributed imports are not supported in the static module graph",
-                    ));
+                    set_parse_error(
+                        &mut error,
+                        source_error(
+                            path,
+                            source,
+                            import.span.start as usize,
+                            "phased and attributed imports are not supported in the static module graph",
+                        ),
+                    );
+                    continue;
                 }
                 if import.import_kind == ImportOrExportKind::Value {
                     let specifier = import.source.value.display().to_string();
@@ -457,7 +593,13 @@ fn parse_import_references(
                     let kind = if type_only {
                         DependencyKind::Module
                     } else {
-                        classify_import(path, source, import, &specifier)?
+                        match classify_import(path, source, import, &specifier) {
+                            Ok(kind) => kind,
+                            Err(import_error) => {
+                                set_parse_error(&mut error, import_error);
+                                continue;
+                            }
+                        }
                     };
                     references.push(ImportReference {
                         specifier,
@@ -482,12 +624,16 @@ fn parse_import_references(
                 if export.export_kind == ImportOrExportKind::Value =>
             {
                 if export.with_clause.is_some() {
-                    return Err(source_error(
-                        path,
-                        source,
-                        export.span.start as usize,
-                        "attributed re-exports are not supported in the static module graph",
-                    ));
+                    set_parse_error(
+                        &mut error,
+                        source_error(
+                            path,
+                            source,
+                            export.span.start as usize,
+                            "attributed re-exports are not supported in the static module graph",
+                        ),
+                    );
+                    continue;
                 }
                 references.push(ImportReference {
                     specifier: export.source.value.display().to_string(),
@@ -506,12 +652,16 @@ fn parse_import_references(
                 if export.export_kind == ImportOrExportKind::Value =>
             {
                 if export.with_clause.is_some() {
-                    return Err(source_error(
-                        path,
-                        source,
-                        export.span.start as usize,
-                        "attributed re-exports are not supported in the static module graph",
-                    ));
+                    set_parse_error(
+                        &mut error,
+                        source_error(
+                            path,
+                            source,
+                            export.span.start as usize,
+                            "attributed re-exports are not supported in the static module graph",
+                        ),
+                    );
+                    continue;
                 }
                 references.push(ImportReference {
                     specifier: export.source.value.display().to_string(),
@@ -543,34 +693,53 @@ fn parse_import_references(
                 });
             }
             Statement::TSImportEqualsDeclaration(declaration) => {
-                return Err(source_error(
-                    path,
-                    source,
-                    declaration.span.start as usize,
-                    "TypeScript import-equals and CommonJS imports are not supported; use an ES module import",
-                ));
+                set_parse_error(
+                    &mut error,
+                    source_error(
+                        path,
+                        source,
+                        declaration.span.start as usize,
+                        "TypeScript import-equals and CommonJS imports are not supported; use an ES module import",
+                    ),
+                );
             }
             Statement::TSExportAssignment(declaration) => {
-                return Err(source_error(
-                    path,
-                    source,
-                    declaration.span.start as usize,
-                    "TypeScript CommonJS export syntax is not supported; use an ES module export",
-                ));
+                set_parse_error(
+                    &mut error,
+                    source_error(
+                        path,
+                        source,
+                        declaration.span.start as usize,
+                        "TypeScript CommonJS export syntax is not supported; use an ES module export",
+                    ),
+                );
             }
             Statement::TSNamespaceExportDeclaration(declaration) => {
-                return Err(source_error(
-                    path,
-                    source,
-                    declaration.span.start as usize,
-                    "TypeScript CommonJS export syntax is not supported; use an ES module export",
-                ));
+                set_parse_error(
+                    &mut error,
+                    source_error(
+                        path,
+                        source,
+                        declaration.span.start as usize,
+                        "TypeScript CommonJS export syntax is not supported; use an ES module export",
+                    ),
+                );
             }
             _ => {}
         }
     }
     references.extend(restrictions.dynamic_imports);
-    Ok((references, restrictions.has_jsx))
+    Ok(ParsedImportReferences {
+        references,
+        has_jsx: restrictions.has_jsx,
+        error,
+    })
+}
+
+fn set_parse_error(target: &mut Option<MyridError>, error: MyridError) {
+    if target.is_none() {
+        *target = Some(error);
+    }
 }
 
 fn classify_import(

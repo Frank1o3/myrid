@@ -19,7 +19,7 @@ fn run() -> Result<(), String> {
 fn run_with_args(args: impl IntoIterator<Item = OsString>) -> Result<(), String> {
     let mut arguments = args.into_iter();
     let Some(command) = arguments.next() else {
-        return Err("usage: myrid <build|check|init|dev|preview> [ARGUMENT]".to_owned());
+        return Err("usage: myrid <build|check|analyze|init|dev|preview> [ARGUMENT]".to_owned());
     };
     match command.to_str() {
         Some("build") => {
@@ -33,6 +33,7 @@ fn run_with_args(args: impl IntoIterator<Item = OsString>) -> Result<(), String>
             let project_dir = project_argument(&mut arguments, "check")?;
             commands::check(project_dir)
         }
+        Some("analyze") => commands::analyze(arguments),
         Some("init") => {
             let project_name = arguments.next();
             if arguments.next().is_some() {
@@ -48,7 +49,7 @@ fn run_with_args(args: impl IntoIterator<Item = OsString>) -> Result<(), String>
         Some("dev") => commands::dev(arguments),
         Some("preview") => commands::preview(arguments),
         _ => Err(format!(
-            "unknown command `{}`; expected one of `build`, `check`, `init`, `dev`, or `preview`",
+            "unknown command `{}`; expected one of `build`, `check`, `analyze`, `init`, `dev`, or `preview`",
             command.to_string_lossy()
         )),
     }
@@ -117,7 +118,7 @@ mod tests {
     fn missing_command_reports_usage() {
         assert_eq!(
             run_with_args(args(&[])).expect_err("missing command should fail"),
-            "usage: myrid <build|check|init|dev|preview> [ARGUMENT]"
+            "usage: myrid <build|check|analyze|init|dev|preview> [ARGUMENT]"
         );
     }
 

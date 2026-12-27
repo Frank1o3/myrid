@@ -9,7 +9,7 @@ on:
       - "Cargo.lock"
       - "crates/**"
       - "packages/myrid-runtime/**"
-      - "examples/runtime-showcase/**"
+      - "site/myrid/**"
       - "package.json"
       - "package-lock.json"
   pull_request:
@@ -20,7 +20,7 @@ on:
       - "Cargo.lock"
       - "crates/**"
       - "packages/myrid-runtime/**"
-      - "examples/runtime-showcase/**"
+      - "site/myrid/**"
       - "package.json"
       - "package-lock.json"
   workflow_dispatch:
@@ -48,14 +48,14 @@ jobs:
       - name: Install workspace dependencies
         run: npm ci
       - name: Type-check showcase
-        run: npx tsc --project examples/runtime-showcase/tsconfig.json
+        run: npx tsc --project site/myrid/tsconfig.json
       - name: Build static site with Myrid
         run: cargo run --locked --release -p myrid-cli -- build examples/runtime-showcase
       - name: Upload GitHub Pages artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
-          path: examples/runtime-showcase/dist
+          path: site/myrid/dist
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -8,6 +8,7 @@ authors.workspace = true
 description = "Project discovery and TSX-to-DOM compilation for Myrid"
 
 [dependencies]
+myrid-analysis = { path = "../myrid-analysis" }
 oxc_allocator.workspace = true
 oxc_ast.workspace = true
 oxc_ast_visit.workspace = true

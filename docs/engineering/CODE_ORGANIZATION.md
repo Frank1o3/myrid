@@ -8,6 +8,7 @@ layers.
 
 ```text
 crates/
+  myrid-analysis/       # Owned module parsing, semantic analysis, symbols, references, diagnostics
   myrid-cli/            # Command-line entrypoint (`myrid build`)
   myrid-compiler/       # Config discovery, graph, resolution, TS/TSX lowering, output, manifest
 packages/
@@ -37,8 +38,12 @@ docs/
 
 ## Rust crates
 
-- Keep crates aligned with real execution boundaries (`myrid-cli` vs `myrid-compiler`). Do not add
-  empty placeholder crates for future milestones.
+- Keep crates aligned with real execution boundaries (`myrid-analysis`, `myrid-cli`, and
+  `myrid-compiler`). Do not add empty placeholder crates for future milestones.
+- `myrid-analysis` owns reusable single-module analysis: it parses TS/TSX/JS/JSX source with Oxc,
+  exposes owned symbols, declarations, imports, exports, references, unused-local reports, and
+  diagnostics, and never leaks borrowed AST or parser data through its public API. The compiler
+  re-exports this analysis surface as `myrid_compiler::analysis`.
 - Inside `crates/myrid-compiler/src/`:
   - `lib.rs`: minimal public re-export surface (`MyridError`, `SourceLocation`, `BuildReport`,
     `build_project`).

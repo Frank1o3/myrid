@@ -538,6 +538,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "myrid-analysis"
+version = "0.1.0"
+dependencies = [
+ "oxc_allocator",
+ "oxc_ast",
+ "oxc_parser",
+ "oxc_semantic",
+ "oxc_span",
+]
+
+[[package]]
 name = "myrid-cli"
 version = "0.1.0"
 dependencies = [
@@ -550,6 +561,7 @@ name = "myrid-compiler"
 version = "0.1.0"
 dependencies = [
  "lightningcss",
+ "myrid-analysis",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",

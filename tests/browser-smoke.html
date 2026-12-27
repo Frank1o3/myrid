@@ -86,10 +86,7 @@
         assert(value.get() === 1, "signal did not retain its initial value");
         value.set(2);
         value.update((current) => current + 3);
-        assert(
-          value.get() === 5,
-          "signal set/update did not store the new value",
-        );
+        assert(value.get() === 5, "signal set/update did not store the new value");
 
         const shared = signal(0);
         const unrelated = signal(0);
@@ -105,10 +102,7 @@
         });
         shared.set(1);
         unrelated.set(1);
-        assert(
-          firstRuns === 2 && secondRuns === 2,
-          "subscribers did not run independently",
-        );
+        assert(firstRuns === 2 && secondRuns === 2, "subscribers did not run independently");
         stopFirst();
         stopSecond();
 
@@ -142,10 +136,7 @@
         );
         spreadOwner.dispose();
         spreadElement.click();
-        assert(
-          clickLog.join(",") === "new",
-          "spread event listener survived owner disposal",
-        );
+        assert(clickLog.join(",") === "new", "spread event listener survived owner disposal");
 
         const updateTarget = signal(0);
         const updateTrigger = signal(0);
@@ -175,14 +166,8 @@
         chooseLeft.set(false);
         left.set("left no longer used");
         right.set("right updated");
-        assert(
-          selected === "right updated",
-          "conditional effect read stale state",
-        );
-        assert(
-          conditionalRuns === 4,
-          "conditional effect retained an obsolete dependency",
-        );
+        assert(selected === "right updated", "conditional effect read stale state");
+        assert(conditionalRuns === 4, "conditional effect retained an obsolete dependency");
         stopConditional();
 
         const ownerVersion = signal(0);
@@ -225,10 +210,7 @@
         );
         stopCleanup();
         cleanupSignal.set(2);
-        assert(
-          cleanupRuns === 2 && cleanupCount === 2,
-          "disposed effect remained subscribed",
-        );
+        assert(cleanupRuns === 2 && cleanupCount === 2, "disposed effect remained subscribed");
 
         const failureSignal = signal(false);
         let healthyRuns = 0;
@@ -245,14 +227,8 @@
         } catch {
           caughtEffectError = true;
         }
-        assert(
-          caughtEffectError,
-          "effect errors were not reported to the signal setter",
-        );
-        assert(
-          healthyRuns === 2,
-          "one failed subscriber prevented another from running",
-        );
+        assert(caughtEffectError, "effect errors were not reported to the signal setter");
+        assert(healthyRuns === 2, "one failed subscriber prevented another from running");
         stopFailure();
         stopHealthy();
 
@@ -262,10 +238,7 @@
         } catch {
           cleanupOutsideEffectFailed = true;
         }
-        assert(
-          cleanupOutsideEffectFailed,
-          "onCleanup accepted a call outside an effect",
-        );
+        assert(cleanupOutsideEffectFailed, "onCleanup accepted a call outside an effect");
 
         const ownedButton = document.createElement("button");
         let ownedListenerCalls = 0;
@@ -282,14 +255,8 @@
         listenerOwner.dispose();
         listenerOwner.dispose();
         ownedButton.click();
-        assert(
-          ownedListenerCalls === 1,
-          "owner disposal did not remove its event listener",
-        );
-        assert(
-          ownedCleanups === 1,
-          "owner cleanup did not execute exactly once",
-        );
+        assert(ownedListenerCalls === 1, "owner disposal did not remove its event listener");
+        assert(ownedCleanups === 1, "owner cleanup did not execute exactly once");
 
         const buildRoot = new URL("../examples/hello/dist/", import.meta.url);
         const manifestResponse = await fetch(
@@ -356,10 +323,7 @@
         const countElement = document.querySelector("#count");
         const button = document.querySelector("#increment");
         const card = document.querySelector("section");
-        assert(
-          appShell instanceof HTMLElement,
-          "compiled application shell was not rendered",
-        );
+        assert(appShell instanceof HTMLElement, "compiled application shell was not rendered");
         const svg = document.querySelector("#framework-svg");
         const customElement = document.querySelector("#custom-element");
         assert(
@@ -377,18 +341,9 @@
           customElement?.getAttribute("data-config") === "ready",
           "compiler/runtime did not apply an object property to a custom element",
         );
-        assert(
-          countElement !== null,
-          "compiled count element was not rendered",
-        );
-        assert(
-          button instanceof HTMLButtonElement,
-          "compiled increment button was not rendered",
-        );
-        assert(
-          card instanceof HTMLElement,
-          "compiled CSS Module card was not rendered",
-        );
+        assert(countElement !== null, "compiled count element was not rendered");
+        assert(button instanceof HTMLButtonElement, "compiled increment button was not rendered");
+        assert(card instanceof HTMLElement, "compiled CSS Module card was not rendered");
         const cardSharedClass = [...card.classList].find((name) =>
           name.endsWith("__shared"),
         );
@@ -427,10 +382,7 @@
         const cardStylesheet = manifest.stylesheets.find(
           (stylesheet) => stylesheet.id === "src/components/Card.module.css",
         );
-        assert(
-          cardStylesheet?.assets.length === 1,
-          "CSS url() asset was not recorded",
-        );
+        assert(cardStylesheet?.assets.length === 1, "CSS url() asset was not recorded");
         const cardCssResponse = await fetch(
           new URL(cardStylesheet.file, buildRoot),
         );
@@ -442,17 +394,11 @@
         const dynamicText = [...countElement.childNodes].find(
           (node) => node.nodeType === Node.TEXT_NODE && node.data === "0",
         );
-        assert(
-          dynamicText instanceof Text,
-          "dynamic expression did not produce a text node",
-        );
+        assert(dynamicText instanceof Text, "dynamic expression did not produce a text node");
         const originalParent = dynamicText.parentNode;
         const originalChildCount = countElement.childNodes.length;
         button.click();
-        assert(
-          dynamicText.data === "1",
-          "click handler did not update the signal-backed text",
-        );
+        assert(dynamicText.data === "1", "click handler did not update the signal-backed text");
         assert(
           dynamicText.parentNode === originalParent,
           "reactive update replaced the text node",
@@ -462,10 +408,7 @@
           "reactive update rebuilt the parent children",
         );
         button.click();
-        assert(
-          dynamicText.data === "2",
-          "click registered a duplicate event listener",
-        );
+        assert(dynamicText.data === "2", "click registered a duplicate event listener");
 
         assert(
           appModule.router.navigate("/users/42?tab=profile#bio"),
@@ -489,29 +432,17 @@
           document.querySelector("#route-hash")?.textContent === "Hash: #bio",
           "route hash was not rendered",
         );
-        assert(
-          userButton instanceof HTMLButtonElement,
-          "route-local button was not rendered",
-        );
+        assert(userButton instanceof HTMLButtonElement, "route-local button was not rendered");
         userButton.click();
         const routeLocalCount = document.querySelector("#route-local-count");
-        assert(
-          routeLocalCount?.textContent === "1",
-          "route-local state did not update",
-        );
+        assert(routeLocalCount?.textContent === "1", "route-local state did not update");
         const cleanupBeforeLeave = appModule.getRouteCleanupCount();
-        assert(
-          appModule.router.navigate("/"),
-          "navigation back to the home route failed",
-        );
+        assert(appModule.router.navigate("/"), "navigation back to the home route failed");
         assert(
           document.querySelector("main.page") === appShell,
           "home navigation replaced the application shell",
         );
-        assert(
-          !userButton.isConnected,
-          "old route DOM remained after navigation",
-        );
+        assert(!userButton.isConnected, "old route DOM remained after navigation");
         assert(
           appModule.getRouteCleanupCount() === cleanupBeforeLeave + 1,
           "route owner cleanup did not run on navigation",
@@ -528,10 +459,7 @@
 
         const retainedHome = document.querySelector("#count");
         const failedNavigation = appModule.router.navigate("/broken");
-        assert(
-          !failedNavigation,
-          "rendering failure reported successful navigation",
-        );
+        assert(!failedNavigation, "rendering failure reported successful navigation");
         assert(
           appModule.router.current().path === "/",
           "failed navigation changed the current route",
@@ -561,33 +489,21 @@
           "connected route node disturbed active DOM",
         );
 
-        assert(
-          appModule.router.navigate("/unknown-page"),
-          "not-found navigation failed",
-        );
+        assert(appModule.router.navigate("/unknown-page"), "not-found navigation failed");
         assert(
           document.querySelector("#route-not-found")?.textContent ===
             "No Myrid route for /unknown-page",
           "custom not-found component did not render",
         );
-        assert(
-          appModule.router.navigate("/"),
-          "return from not-found route failed",
-        );
+        assert(appModule.router.navigate("/"), "return from not-found route failed");
         const beforeLazyRoute = document.querySelector("#count");
         const lazyNavigation = appModule.router.navigate("/dashboard");
-        assert(
-          lazyNavigation instanceof Promise,
-          "lazy navigation did not return a promise",
-        );
+        assert(lazyNavigation instanceof Promise, "lazy navigation did not return a promise");
         assert(
           document.querySelector("#count") === beforeLazyRoute,
           "lazy navigation hid the active route while loading",
         );
-        assert(
-          appModule.router.navigate("/"),
-          "newer synchronous navigation failed",
-        );
+        assert(appModule.router.navigate("/"), "newer synchronous navigation failed");
         assert(
           (await lazyNavigation) === false,
           "stale lazy navigation replaced a newer route",

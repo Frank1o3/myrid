@@ -1,45 +1,31 @@
 # Frontend framework completeness
 
-This matrix records the public behavior implemented and verified in this checkout. “Complete” is
-limited to the listed contract; it does not imply parity with a mature framework. The requested
-browser-facing framework is still incomplete, so a future compiler optimization phase should not
-assume the frontend APIs are frozen.
+Statuses come from source inspection. They do not record that any command passed.
+"Complete" covers only the listed contract. The frontend framework is not yet complete.
 
-| Feature                                              | Owner              | Compiler requirement                         | Implementation | Tests                                                                                | Documentation | Remaining work                                                                                                                 |
-| ---------------------------------------------------- | ------------------ | -------------------------------------------- | -------------- | ------------------------------------------------------------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Signals, equality, functional updates                | Runtime            | None                                         | Complete       | Pass: runtime unit tests                                                             | Partial       | Document detailed semantics and edge cases                                                                                     |
-| Computed values, nested computed values              | Runtime            | None                                         | Complete       | Pass: lazy/equality/disposal tests                                                   | Partial       | Stress-test graph churn and cycles                                                                                             |
-| Batch and untrack                                    | Runtime            | None                                         | Complete       | Pass: nested writes, ordering, errors                                                | Partial       | Publish scheduling contract                                                                                                    |
-| Effect phases and cleanup                            | Runtime            | None                                         | Partial        | Pass: sync/microtask unit tests and browser layout/post ordering plus cancellation      | Partial       | Define async effect rejection routing and broaden nested cleanup checks                                                        |
-| Ownership, context, component mount                  | Runtime            | JSX component lowering                       | Partial        | Pass: runtime and browser ownership checks                                           | Partial       | Broader lifecycle and nested provider integration coverage                                                                     |
-| Fragments, dynamic children, keyed lists             | Runtime + compiler | Fragment lowering and `applyProps`           | Partial        | Pass: fragment/spread compiler tests and browser keyed DOM and spread updates         | Partial       | Spread children, component-root namespace propagation, and broader keyed reconciliation edge cases                              |
-| Refs, DOM properties, HTML/SVG/custom elements       | Runtime + compiler | Lower refs, spread props, and SVG namespaces | Partial        | Pass: browser refs/forms/custom-element properties and compiled SVG/foreignObject      | Partial       | Broaden HTML/SVG attribute coverage and property/attribute edge cases                                                           |
-| Portals                                              | Runtime            | None for direct API                          | Partial        | Browser smoke exercised indirectly only                                              | Partial       | Add dedicated target, movement, and disposal tests                                                                             |
-| Error boundaries                                     | Runtime            | None for direct API                          | Partial        | Browser smoke covers local fallback, reset, and parent propagation                   | Partial       | Add cleanup failure tests; resources expose errors as state rather than boundary throws                                        |
-| Async resources                                      | Runtime            | None                                         | Partial        | Pass: timeout, retry, stale result, cancellation, and local boundary tests             | Partial       | Add shared-resource ownership and delayed transition primitives                                                                |
-| Progressive UI and transitions                       | Runtime + UI       | None                                         | Partial        | Browser smoke covers independent pending, success, stale refresh, and local errors    | Partial       | Add optional enter/exit transitions and layout stability checks                                                                 |
-| Static/dynamic/nested routes and history             | Router             | Package graph and native ESM                 | Partial        | Pass: nested layout/guard/data browser flow, matching, history, and cleanup tests     | Partial       | Preserve unchanged ancestor layout owners across child-only navigation                                                         |
-| Lazy route loading/cancellation                      | Router + compiler  | Dynamic import rewriting and styles          | Partial        | Browser smoke covers lazy route, guard/data cancellation, failure, and stale races    | Partial       | Add route-local error/reset UI and richer typed route data contracts                                                           |
-| HTTP methods, parsing, errors, cancellation, timeout | Client             | Package graph                                | Partial        | Pass: six client unit tests                                                          | Partial       | Add middleware, download progress, auth hooks, and safe retry policy                                                           |
-| WebSocket and SSE transports                         | Realtime           | Package graph                                | Partial        | Pass: reconnect, heartbeat serialization, named events, and owner disposal tests     | Partial       | Verify reconnect behavior against a real server/browser and expose heartbeat failure policy                                   |
-| UI actions, forms, feedback, structure, overlays     | UI                 | Package graph and optional stylesheet import | Partial        | Pass: browser radio, slider, menus, popover, tooltip, dialog, form, and tab behavior  | Partial       | Add deeper keyboard patterns, dynamic option updates, and tests for every exported primitive                                  |
-| UI accessibility and themes                          | UI                 | None                                         | Partial        | Browser smoke checks semantic names, focus, Escape, arrows, and reduced-motion CSS   | Partial       | Complete screen-reader, disabled-state, high-contrast, and responsive audits across every primitive                           |
-| First-party package graph                            | Compiler           | Explicit roots and internal hashed imports   | Complete       | Pass: package integration test and all-five-package framework build/browser fixture  | Complete      | Keep embedded source inventory synchronized with new package modules                                                          |
-| TSX public syntax                                    | Compiler + runtime | JSX lowering                                 | Partial        | Pass: fragments, spreads, dynamic props, SVG namespaces, and custom elements         | Partial       | Add spread-child iteration and component-root SVG context propagation                                                        |
-| Package declarations                                 | All packages       | TypeScript JSX declarations                  | Partial        | Pass: package and example typechecks                                                 | Partial       | Strengthen public API type tests and exported subpath contracts                                                                |
-| Cross-package applications                           | All packages       | ESM graph and CSS pipeline                   | Complete       | Pass: six navigable fixtures exercise all five package roots and browser behavior    | Complete      | Add a real example HTTP/WebSocket/SSE backend to exercise transport endpoints end to end                                     |
-
-## Verification evidence
-
-The package suites are available through `npm run test:packages`; package declaration checks use
-`npm run typecheck:packages`. `npm run test:browser` runs the real-browser smoke fixture. Rust
-compiler and CLI integration coverage runs through `cargo test --workspace`. These commands only
-cover the behavior named by their tests; the table records narrower gaps explicitly.
-
-## Next implementation phase
-
-Continue the framework phase by closing remaining lifecycle, resource transition, UI accessibility,
-transport-server, and route-owner reuse gaps. The current integration fixture compiles all five
-packages and exercises six application regions, while endpoint-backed HTTP and realtime behavior
-still needs a local example server. Do not start compiler optimization work until these product
-gaps are deliberately accepted or completed.
+| Feature                                      | Status           | Test coverage present                    | Remaining work                                |
+| -------------------------------------------- | ---------------- | ---------------------------------------- | --------------------------------------------- |
+| Signals, computed, batch, untrack            | Complete         | Runtime unit tests                       | Stress and cycle tests                        |
+| Effects, scheduling, cleanup                 | Partial          | Unit and browser tests                   | Async rejection routing                       |
+| Ownership, context, disposal                 | Partial          | Unit and browser tests                   | Fragment roots in context and error fallbacks |
+| Fragments and multiple roots                 | Undertested      | Compiler, unit and manual browser checks | Verify fragment disposal in all containers    |
+| Keyed lists                                  | Partial          | Browser smoke                            | More reorder edge cases                       |
+| Refs, DOM properties, forms, custom elements | Partial          | Browser smoke                            | Broader property coverage                     |
+| SVG namespaces                               | Compiler-blocked | Static SVG only                          | JSX inside expressions and component roots    |
+| Portals                                      | Undertested      | No dedicated test found                  | Target and disposal tests                     |
+| Error boundaries                             | Partial          | Browser smoke                            | Cleanup failure cases                         |
+| Async resources and local boundaries         | Partial          | Unit and browser tests                   | Shared ownership                              |
+| Transitions                                  | Missing          | None                                     | Enter and exit primitives with reduced motion |
+| Nested routes, layouts, guards, data         | Partial          | Unit and browser tests                   | Reuse ancestor layouts                        |
+| Lazy routes and cancellation                 | Partial          | Browser smoke                            | Not used by the six-page example              |
+| Route errors, pending UI, initial failure    | Partial          | onError and pending listener             | Route-level fallback                          |
+| HTTP client                                  | Partial          | Client unit tests                        | Date query values, middleware, progress       |
+| WebSocket and SSE                            | Partial          | Fake transports                          | Real server tests, SSE resume                 |
+| UI components                                | Partial          | Browser smoke for some                   | Toast stack, combobox, unique tab IDs         |
+| UI accessibility                             | Partial          | Limited browser checks                   | Menu keys, Escape, focus ring, screen readers |
+| Form field labelling                         | Undertested      | Manual browser check                     | Add to automated smoke test                   |
+| First-party package graph                    | Undertested      | Integration tests not reviewed           | Confirm locally                               |
+| JSX text whitespace                          | Partial          | None found                               | Standard JSX trimming                         |
+| Package declarations                         | Partial          | Package and example typechecks           | Public API type tests                         |
+| Six-page integration app                     | Undertested      | Browser smoke                            | Local run, backend for HTTP and realtime      |
+| `myrid init` vendored runtime                | Partial          | Checks that files exist                  | Vendor every runtime module                   |

@@ -31,7 +31,8 @@ const router = createRouter(
     { path: "/realtime", component: RealtimePage },
     { path: "/accessible-ui", component: AccessibleUiPage },
   ],
-  { notFound: NotFound },
+  // Keep in step with `[build].base` in myrid.toml.
+  { notFound: NotFound, basePath: "/framework" },
 );
 
 export function App() {

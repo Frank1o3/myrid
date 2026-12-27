@@ -112,9 +112,15 @@ export function FormField(props) {
   const control = root.querySelector("input, textarea, select, button");
   if (control !== null) {
     if (!control.id) control.id = controlId;
+    label.setAttribute("for", control.id);
     if (props.error !== undefined) control.setAttribute("aria-invalid", "true");
-    if (describedBy.length > 0)
-      control.setAttribute("aria-describedby", describedBy.join(" "));
+    if (describedBy.length > 0) {
+      const existing = control.getAttribute("aria-describedby");
+      control.setAttribute(
+        "aria-describedby",
+        [existing, ...describedBy].filter(Boolean).join(" "),
+      );
+    }
   }
   return root;
 }

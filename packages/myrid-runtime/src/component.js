@@ -11,6 +11,19 @@ import { createOwner } from "./owner.js";
 const mountedTargets = new WeakMap();
 
 /**
+ * Capture a component's root nodes before insertion. A DocumentFragment is
+ * emptied when inserted, so its children must be remembered for disposal.
+ *
+ * @param {Node} rendered
+ * @returns {Node[]}
+ */
+function rootNodes(rendered) {
+  return rendered instanceof DocumentFragment
+    ? [...rendered.childNodes]
+    : [rendered];
+}
+
+/**
  * Mount a component into a DOM target with an independent root owner scope.
  * Mounting again on the same target disposes the prior Myrid mount first.
  *
@@ -36,16 +49,16 @@ export function mount(
     previous.dispose();
   }
 
-  /** @type {Node | undefined} */
-  let root;
   const owner = createOwner((scope) => {
     const rendered = component(props ?? /** @type {P} */ ({}));
     if (!(rendered instanceof Node)) {
       throw new TypeError("Myrid component must return a DOM Node.");
     }
-    root = rendered;
-    target.replaceChildren(root);
-    scope.onCleanup(() => removeNode(rendered));
+    const nodes = rootNodes(rendered);
+    target.replaceChildren(rendered);
+    scope.onCleanup(() => {
+      for (const node of nodes) removeNode(node);
+    });
   });
 
   let disposed = false;
@@ -94,7 +107,10 @@ export function renderComponent(component, props) {
       throw new TypeError("Myrid component must return a detached DOM Node.");
     }
     root = rendered;
-    scope.onCleanup(() => removeNode(rendered));
+    const nodes = rootNodes(rendered);
+    scope.onCleanup(() => {
+      for (const node of nodes) removeNode(node);
+    });
   });
   return /** @type {Node} */ (root);
 }

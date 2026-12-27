@@ -30,7 +30,7 @@ export function HeroSection() {
             <span className="window-language">TSX</span>
           </div>
           <div className="code-body">
-            <div className="code-line"><span className="line-no">01</span><span className="token-keyword">import</span> <span className="token-name">signal</span> <span className="token-keyword">from</span> <span className="token-string">"@myrid/runtime"</span><span>;</span></div>
+            <div className="code-line"><span className="line-no">01</span><span className="token-keyword">import</span> <span className="token-name">{"{ signal }"}</span> <span className="token-keyword">from</span> <span className="token-string">"@myrid/runtime"</span><span>;</span></div>
             <div className="code-line"><span className="line-no">02</span></div>
             <div className="code-line"><span className="line-no">03</span><span className="token-keyword">const</span> <span className="token-name">count</span> <span className="token-operator">=</span> <span className="token-function">signal</span><span>(0);</span></div>
             <div className="code-line"><span className="line-no">04</span></div>

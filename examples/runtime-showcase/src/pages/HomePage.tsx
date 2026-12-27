@@ -1,5 +1,4 @@
 import { FeatureCard, PackageCard } from "../components/SiteChrome";
-import { SignalPlayground } from "../components/SignalPlayground";
 import { WorkspacePreview } from "../components/WorkspacePreview";
 
 export function HomePage() {
@@ -25,7 +24,6 @@ export function HomePage() {
           <FeatureCard number="03" label="PLATFORM" tone="orange" title="Stay close to the browser." description="Build on native DOM, events, and ES modules instead of adding another platform between you and the web." />
         </div>
       </section>
-      <SignalPlayground />
       <section className="content-section package-preview-section">
         <div className="section-heading section-heading-row"><div><p className="section-eyebrow"><span>ONE ECOSYSTEM</span> / 02</p><h2>Small packages.<br /><span>Clear boundaries.</span></h2></div><a className="text-link" href="#/packages">Explore all packages <span>↗</span></a></div>
         <div className="package-preview-grid">

@@ -29,8 +29,8 @@ export function App() {
       <main id="main-content" className="main-content">
         {currentPage.get() === "architecture" ? <ArchitecturePage /> :
           currentPage.get() === "packages" ? <PackagesPage /> :
-          currentPage.get() === "getting-started" ? <GettingStartedPage /> :
-          <HomePage />}
+            currentPage.get() === "getting-started" ? <GettingStartedPage /> :
+              <HomePage />}
       </main>
       <SiteFooter />
     </div>

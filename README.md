@@ -309,17 +309,18 @@ real `left-pad@1.3.0` npm install was also checked and fails at its legacy `.js`
 actionable likely-CommonJS diagnostic. CommonJS remains unsupported; syntax detection is targeted
 coverage, not a complete CommonJS parser or compatibility guarantee.
 
-### Myrid project showcase
+### Myrid project website
 
-[`examples/runtime-showcase`](examples/runtime-showcase) is the repository's multi-page website, built with Myrid TSX, CSS, and **only** `@myrid/runtime`. It includes home, architecture, packages, and getting-started pages with shared components, a live signal playground, responsive styling, and CSS-driven motion.
+[`site/myrid`](site/myrid) is the project's public-facing introduction, built with standard TSX, CSS, and the first-party `@myrid/runtime` package. It explains the motivation, architecture, package boundaries, current status, and includes a lazily mounted signal playground.
 
-The project is configured for GitHub Pages under `/myrid/`. [`.github/workflows/pages.yml`](.github/workflows/pages.yml) type-checks and builds pull requests; pushes to `main` publish the static `dist/` output. Enable **Settings → Pages → Build and deployment → Source → GitHub Actions** once in repository settings.
+The site targets GitHub Pages under `/myrid/`. The Pages workflow is intentionally manual (`workflow_dispatch`): run it from `main` to publish, or from a feature branch to build and upload a test artifact. Enable **Settings → Pages → Build and deployment → Source → GitHub Actions** in repository settings.
 
 Run its checks and build from the repository root:
 
 ```sh
-npx tsc --project examples/runtime-showcase/tsconfig.json
-cargo run -p myrid-cli -- build examples/runtime-showcase
+npm ci --prefix site/myrid --workspaces=false
+npm --prefix site/myrid run typecheck
+cargo run --locked -p myrid-cli -- build site/myrid
 ```
 ### Installed-package application example
 

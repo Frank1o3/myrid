@@ -13,8 +13,14 @@ test("matches the root and normalizes trailing slashes", () => {
     { path: "/settings", component },
   ];
   assert.equal(matchRoute(routes, "https://myrid.test/").path, "/");
-  assert.equal(matchRoute(routes, "https://myrid.test/settings/").path, "/settings");
-  assert.equal(matchRoute(routes, "https://myrid.test/settings/").status, "matched");
+  assert.equal(
+    matchRoute(routes, "https://myrid.test/settings/").path,
+    "/settings",
+  );
+  assert.equal(
+    matchRoute(routes, "https://myrid.test/settings/").status,
+    "matched",
+  );
 });
 
 test("static paths win over dynamic paths", () => {
@@ -29,11 +35,54 @@ test("static paths win over dynamic paths", () => {
 
 test("matches lazy routes without invoking their module loader", () => {
   let loads = 0;
-  const match = matchRoute([
-    { path: "/dashboard", load: async () => { loads += 1; return component; } },
-  ], "https://myrid.test/dashboard");
+  const match = matchRoute(
+    [
+      {
+        path: "/dashboard",
+        load: async () => {
+          loads += 1;
+          return component;
+        },
+      },
+    ],
+    "https://myrid.test/dashboard",
+  );
   assert.equal(match.status, "matched");
   assert.equal(loads, 0);
+});
+
+test("flattens nested route definitions while preserving parent layout paths", () => {
+  const match = matchRoute(
+    [
+      {
+        path: "/workspace",
+        layout: component,
+        children: [
+          { path: "", component },
+          { path: "teams/:teamId", component },
+        ],
+      },
+    ],
+    "https://myrid.test/workspace/teams/core",
+  );
+  assert.equal(match.status, "matched");
+  assert.equal(match.pattern, "/workspace/teams/:teamId");
+  assert.equal(match.params.teamId, "core");
+});
+
+test("rejects absolute nested paths and parent routes without a page or children", () => {
+  assert.throws(
+    () =>
+      matchRoute(
+        [{ path: "/workspace", children: [{ path: "/teams", component }] }],
+        "/workspace/teams",
+      ),
+    /Nested route paths must be relative/,
+  );
+  assert.throws(
+    () => matchRoute([{ path: "/empty" }], "/empty"),
+    /exactly one of component or load/,
+  );
 });
 
 test("extracts decoded parameters, query parameters, and hash fragments", () => {
@@ -53,7 +102,11 @@ test("applies base paths and returns not-found outside the base", () => {
     { path: "/", component },
     { path: "/users/:id", component },
   ];
-  const match = matchRoute(routes, "https://myrid.test/console/users/42/", "/console/");
+  const match = matchRoute(
+    routes,
+    "https://myrid.test/console/users/42/",
+    "/console/",
+  );
   assert.equal(match.status, "matched");
   assert.equal(match.path, "/users/42");
   assert.equal(match.params.id, "42");
@@ -65,18 +118,34 @@ test("applies base paths and returns not-found outside the base", () => {
 
 test("reports unmatched paths as not-found and rejects equal-precedence overlap", () => {
   const routes = [{ path: "/users/:id", component }];
-  assert.equal(matchRoute(routes, "https://myrid.test/missing").status, "not-found");
+  assert.equal(
+    matchRoute(routes, "https://myrid.test/missing").status,
+    "not-found",
+  );
   assert.throws(
-    () => matchRoute([
-      { path: "/users/:id", component },
-      { path: "/:group/settings", component },
-    ], "https://myrid.test/users/settings"),
+    () =>
+      matchRoute(
+        [
+          { path: "/users/:id", component },
+          { path: "/:group/settings", component },
+        ],
+        "https://myrid.test/users/settings",
+      ),
     /Ambiguous routes/,
   );
 });
 
 test("rejects malformed route definitions and encoded separators", () => {
-  assert.throws(() => matchRoute([{ path: "users/:id", component }], "/users/1"), /absolute path/);
-  assert.throws(() => matchRoute([{ path: "/users/:id/:id", component }], "/users/1/2"), /duplicate route parameter/);
-  assert.throws(() => matchRoute([{ path: "/users/:id", component }], "/users/a%2Fb"), /encoded path separator/);
+  assert.throws(
+    () => matchRoute([{ path: "users/:id", component }], "/users/1"),
+    /absolute path/,
+  );
+  assert.throws(
+    () => matchRoute([{ path: "/users/:id/:id", component }], "/users/1/2"),
+    /duplicate route parameter/,
+  );
+  assert.throws(
+    () => matchRoute([{ path: "/users/:id", component }], "/users/a%2Fb"),
+    /encoded path separator/,
+  );
 });

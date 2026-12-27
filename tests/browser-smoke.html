@@ -1,9 +1,16 @@
 <!doctype html>
 <html lang="en">
   <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Myrid browser smoke test</title>
+    <script type="importmap">
+      {
+        "imports": {
+          "@myrid/runtime": "../packages/myrid-runtime/src/index.js"
+        }
+      }
+    </script>
   </head>
   <body>
     <div id="app"></div>
@@ -12,27 +19,77 @@
       import {
         createChildren,
         createOwner,
+        ErrorBoundary,
         effect,
         insert,
         listen,
         mount,
         onCleanup,
+        ResourceBoundary,
+        resource,
         renderComponent,
+        applyProps,
         setProp,
         signal,
+        keyed,
       } from "../packages/myrid-runtime/src/index.js";
+      import {
+        AlertDialog,
+        Breadcrumbs,
+        Combobox,
+        ContextMenu,
+        Dialog,
+        DropdownMenu,
+        FormControl,
+        FormField,
+        Input,
+        Listbox,
+        Menubar,
+        NavigationMenu,
+        Notification,
+        Pagination,
+        Popover,
+        RadioGroup,
+        ScrollArea,
+        Separator,
+        Sheet,
+        Slider,
+        Table,
+        Tabs,
+        Tooltip,
+      } from "../packages/myrid-ui/src/index.js";
+      import {
+        createRouter as createNestedRouter,
+        RouterView,
+      } from "../packages/myrid-router/src/index.js";
 
       const result = document.querySelector("#result");
+      const smokeQuery = new URLSearchParams(location.search);
+      const npmEntry = smokeQuery.get("npmEntry");
+      const frameworkEntry = smokeQuery.get("frameworkEntry");
       const assert = (condition, message) => {
         if (!condition) throw new Error(message);
       };
 
       try {
+        if (!customElements.get("myrid-test-control")) {
+          customElements.define(
+            "myrid-test-control",
+            class extends HTMLElement {
+              set config(value) {
+                this.setAttribute("data-config", value.label);
+              }
+            },
+          );
+        }
         const value = signal(1);
         assert(value.get() === 1, "signal did not retain its initial value");
         value.set(2);
         value.update((current) => current + 3);
-        assert(value.get() === 5, "signal set/update did not store the new value");
+        assert(
+          value.get() === 5,
+          "signal set/update did not store the new value",
+        );
 
         const shared = signal(0);
         const unrelated = signal(0);
@@ -48,9 +105,47 @@
         });
         shared.set(1);
         unrelated.set(1);
-        assert(firstRuns === 2 && secondRuns === 2, "subscribers did not run independently");
+        assert(
+          firstRuns === 2 && secondRuns === 2,
+          "subscribers did not run independently",
+        );
         stopFirst();
         stopSecond();
+
+        const spreadOwner = createOwner(() => {});
+        const spreadElement = document.createElement("button");
+        const clickLog = [];
+        const spreadProps = signal({
+          title: "first title",
+          "data-live": "present",
+          onClick: () => clickLog.push("old"),
+        });
+        spreadOwner.run(() =>
+          applyProps(spreadElement, () => spreadProps.get()),
+        );
+        spreadProps.set({
+          title: "updated title",
+          onClick: () => clickLog.push("new"),
+        });
+        spreadElement.click();
+        assert(
+          spreadElement.title === "updated title",
+          "spread updates did not update DOM properties",
+        );
+        assert(
+          !spreadElement.hasAttribute("data-live"),
+          "removed spread properties remained on the element",
+        );
+        assert(
+          clickLog.join(",") === "new",
+          "spread event replacement retained a stale listener",
+        );
+        spreadOwner.dispose();
+        spreadElement.click();
+        assert(
+          clickLog.join(",") === "new",
+          "spread event listener survived owner disposal",
+        );
 
         const updateTarget = signal(0);
         const updateTrigger = signal(0);
@@ -61,7 +156,10 @@
           updateEffectRuns += 1;
         });
         updateTarget.set(10);
-        assert(updateEffectRuns === 1, "signal.update accidentally subscribed the effect to its target");
+        assert(
+          updateEffectRuns === 1,
+          "signal.update accidentally subscribed the effect to its target",
+        );
         stopUpdateEffect();
 
         const chooseLeft = signal(true);
@@ -77,8 +175,14 @@
         chooseLeft.set(false);
         left.set("left no longer used");
         right.set("right updated");
-        assert(selected === "right updated", "conditional effect read stale state");
-        assert(conditionalRuns === 4, "conditional effect retained an obsolete dependency");
+        assert(
+          selected === "right updated",
+          "conditional effect read stale state",
+        );
+        assert(
+          conditionalRuns === 4,
+          "conditional effect retained an obsolete dependency",
+        );
         stopConditional();
 
         const ownerVersion = signal(0);
@@ -99,7 +203,10 @@
         ownerVersion.set(1);
         childValue.set(2);
         stopOwner();
-        assert(childRuns === 4 && childCleanups === 4, "owner did not dispose nested effects and cleanups");
+        assert(
+          childRuns === 4 && childCleanups === 4,
+          "owner did not dispose nested effects and cleanups",
+        );
 
         const cleanupSignal = signal(0);
         let cleanupRuns = 0;
@@ -112,10 +219,16 @@
           });
         });
         cleanupSignal.set(1);
-        assert(cleanupRuns === 2 && cleanupCount === 1, "effect cleanup did not run before rerun");
+        assert(
+          cleanupRuns === 2 && cleanupCount === 1,
+          "effect cleanup did not run before rerun",
+        );
         stopCleanup();
         cleanupSignal.set(2);
-        assert(cleanupRuns === 2 && cleanupCount === 2, "disposed effect remained subscribed");
+        assert(
+          cleanupRuns === 2 && cleanupCount === 2,
+          "disposed effect remained subscribed",
+        );
 
         const failureSignal = signal(false);
         let healthyRuns = 0;
@@ -132,8 +245,14 @@
         } catch {
           caughtEffectError = true;
         }
-        assert(caughtEffectError, "effect errors were not reported to the signal setter");
-        assert(healthyRuns === 2, "one failed subscriber prevented another from running");
+        assert(
+          caughtEffectError,
+          "effect errors were not reported to the signal setter",
+        );
+        assert(
+          healthyRuns === 2,
+          "one failed subscriber prevented another from running",
+        );
         stopFailure();
         stopHealthy();
 
@@ -143,7 +262,10 @@
         } catch {
           cleanupOutsideEffectFailed = true;
         }
-        assert(cleanupOutsideEffectFailed, "onCleanup accepted a call outside an effect");
+        assert(
+          cleanupOutsideEffectFailed,
+          "onCleanup accepted a call outside an effect",
+        );
 
         const ownedButton = document.createElement("button");
         let ownedListenerCalls = 0;
@@ -160,133 +282,362 @@
         listenerOwner.dispose();
         listenerOwner.dispose();
         ownedButton.click();
-        assert(ownedListenerCalls === 1, "owner disposal did not remove its event listener");
-        assert(ownedCleanups === 1, "owner cleanup did not execute exactly once");
+        assert(
+          ownedListenerCalls === 1,
+          "owner disposal did not remove its event listener",
+        );
+        assert(
+          ownedCleanups === 1,
+          "owner cleanup did not execute exactly once",
+        );
 
         const buildRoot = new URL("../examples/hello/dist/", import.meta.url);
-        const manifestResponse = await fetch(new URL("manifest.json", buildRoot));
+        const manifestResponse = await fetch(
+          new URL("manifest.json", buildRoot),
+        );
         assert(manifestResponse.ok, "generated manifest was not served");
         const manifest = await manifestResponse.json();
-        assert(manifest.schema_version === 4, "generated manifest did not use delivery schema version 4");
-        assert(manifest.entrypoints.app.stylesheets.length >= 3, "app stylesheet dependencies were not recorded");
+        assert(
+          manifest.schema_version === 4,
+          "generated manifest did not use delivery schema version 4",
+        );
+        assert(
+          manifest.entrypoints.app.stylesheets.length >= 3,
+          "app stylesheet dependencies were not recorded",
+        );
         for (const file of manifest.entrypoints.app.stylesheets) {
           const link = document.createElement("link");
           link.rel = "stylesheet";
           link.href = new URL(file, buildRoot);
           await new Promise((resolve, reject) => {
             link.addEventListener("load", resolve, { once: true });
-            link.addEventListener("error", () => reject(new Error(`stylesheet failed to load: ${link.href}`)), { once: true });
+            link.addEventListener(
+              "error",
+              () =>
+                reject(new Error(`stylesheet failed to load: ${link.href}`)),
+              { once: true },
+            );
             document.head.append(link);
           });
         }
-        const appModule = await import(new URL(manifest.entrypoints.app.file, buildRoot));
+        const appModule = await import(
+          new URL(manifest.entrypoints.app.file, buildRoot)
+        );
         const mountedApp = appModule.default;
-        const dashboardRecord = manifest.modules.find((module) => module.id === "src/pages/Dashboard.tsx");
-        assert(dashboardRecord?.dynamic_dependencies.length === 0, "lazy module manifest entry was malformed");
+        const dashboardRecord = manifest.modules.find(
+          (module) => module.id === "src/pages/Dashboard.tsx",
+        );
+        assert(
+          dashboardRecord?.dynamic_dependencies.length === 0,
+          "lazy module manifest entry was malformed",
+        );
         const dashboardUrl = new URL(dashboardRecord.file, buildRoot).href;
-        const dashboardStylesheet = manifest.stylesheets.find((stylesheet) =>
-          stylesheet.id === "src/pages/Dashboard.module.css");
+        const dashboardStylesheet = manifest.stylesheets.find(
+          (stylesheet) => stylesheet.id === "src/pages/Dashboard.module.css",
+        );
         assert(dashboardStylesheet, "lazy route stylesheet was not recorded");
-        assert(!manifest.entrypoints.app.stylesheets.includes(dashboardStylesheet.file),
-          "lazy route stylesheet was included in initial HTML styles");
+        assert(
+          !manifest.entrypoints.app.stylesheets.includes(
+            dashboardStylesheet.file,
+          ),
+          "lazy route stylesheet was included in initial HTML styles",
+        );
         if (!navigator.connection) {
-          assert(!performance.getEntriesByName(dashboardUrl).length,
-            "adaptive fallback fetched an unused lazy route without connection information");
+          assert(
+            !performance.getEntriesByName(dashboardUrl).length,
+            "adaptive fallback fetched an unused lazy route without connection information",
+          );
         }
-        assert(appModule.router.navigate("/"), "programmatic navigation to the root route failed");
+        assert(
+          appModule.router.navigate("/"),
+          "programmatic navigation to the root route failed",
+        );
         const appShell = document.querySelector("main.page");
         const countElement = document.querySelector("#count");
         const button = document.querySelector("#increment");
         const card = document.querySelector("section");
-        assert(appShell instanceof HTMLElement, "compiled application shell was not rendered");
-        assert(countElement !== null, "compiled count element was not rendered");
-        assert(button instanceof HTMLButtonElement, "compiled increment button was not rendered");
-        assert(card instanceof HTMLElement, "compiled CSS Module card was not rendered");
-        const cardSharedClass = [...card.classList].find((name) => name.endsWith("__shared"));
-        const buttonSharedClass = [...button.classList].find((name) => name.endsWith("__shared"));
-        assert(cardSharedClass && buttonSharedClass && cardSharedClass !== buttonSharedClass,
-          "same-name CSS Module classes collided across components");
-        assert(getComputedStyle(card).borderTopWidth === "2px", "CSS Module card styles were not applied");
-        assert(getComputedStyle(button).backgroundColor === "rgb(38, 92, 154)",
-          "CSS Module button styles were not applied");
-        assert(getComputedStyle(document.body).fontFamily.includes("system-ui"),
-          "global stylesheet styles were not applied");
-        const appStylesheet = manifest.stylesheets.find((stylesheet) => stylesheet.id === "src/styles/global.css");
-        assert(appStylesheet?.imports.includes("src/styles/tokens.css"),
-          "CSS @import relationship was not recorded");
-        assert(appStylesheet.assets.length === 0, "global CSS unexpectedly reported media assets");
-        const cardStylesheet = manifest.stylesheets.find((stylesheet) => stylesheet.id === "src/components/Card.module.css");
-        assert(cardStylesheet?.assets.length === 1, "CSS url() asset was not recorded");
-        const cardCssResponse = await fetch(new URL(cardStylesheet.file, buildRoot));
+        assert(
+          appShell instanceof HTMLElement,
+          "compiled application shell was not rendered",
+        );
+        const svg = document.querySelector("#framework-svg");
+        const customElement = document.querySelector("#custom-element");
+        assert(
+          svg?.namespaceURI === "http://www.w3.org/2000/svg" &&
+            svg.querySelector("circle")?.namespaceURI ===
+              "http://www.w3.org/2000/svg",
+          "compiled SVG elements did not use the SVG namespace",
+        );
+        assert(
+          svg.querySelector("#svg-html-island")?.namespaceURI ===
+            "http://www.w3.org/1999/xhtml",
+          "foreignObject descendants did not return to the HTML namespace",
+        );
+        assert(
+          customElement?.getAttribute("data-config") === "ready",
+          "compiler/runtime did not apply an object property to a custom element",
+        );
+        assert(
+          countElement !== null,
+          "compiled count element was not rendered",
+        );
+        assert(
+          button instanceof HTMLButtonElement,
+          "compiled increment button was not rendered",
+        );
+        assert(
+          card instanceof HTMLElement,
+          "compiled CSS Module card was not rendered",
+        );
+        const cardSharedClass = [...card.classList].find((name) =>
+          name.endsWith("__shared"),
+        );
+        const buttonSharedClass = [...button.classList].find((name) =>
+          name.endsWith("__shared"),
+        );
+        assert(
+          cardSharedClass &&
+            buttonSharedClass &&
+            cardSharedClass !== buttonSharedClass,
+          "same-name CSS Module classes collided across components",
+        );
+        assert(
+          getComputedStyle(card).borderTopWidth === "2px",
+          "CSS Module card styles were not applied",
+        );
+        assert(
+          getComputedStyle(button).backgroundColor === "rgb(38, 92, 154)",
+          "CSS Module button styles were not applied",
+        );
+        assert(
+          getComputedStyle(document.body).fontFamily.includes("system-ui"),
+          "global stylesheet styles were not applied",
+        );
+        const appStylesheet = manifest.stylesheets.find(
+          (stylesheet) => stylesheet.id === "src/styles/global.css",
+        );
+        assert(
+          appStylesheet?.imports.includes("src/styles/tokens.css"),
+          "CSS @import relationship was not recorded",
+        );
+        assert(
+          appStylesheet.assets.length === 0,
+          "global CSS unexpectedly reported media assets",
+        );
+        const cardStylesheet = manifest.stylesheets.find(
+          (stylesheet) => stylesheet.id === "src/components/Card.module.css",
+        );
+        assert(
+          cardStylesheet?.assets.length === 1,
+          "CSS url() asset was not recorded",
+        );
+        const cardCssResponse = await fetch(
+          new URL(cardStylesheet.file, buildRoot),
+        );
         const cardCss = await cardCssResponse.text();
-        assert(cardCss.includes("../media/"), "CSS url() was not rewritten to a hashed media asset");
-        const dynamicText = [...countElement.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.data === "0");
-        assert(dynamicText instanceof Text, "dynamic expression did not produce a text node");
+        assert(
+          cardCss.includes("../media/"),
+          "CSS url() was not rewritten to a hashed media asset",
+        );
+        const dynamicText = [...countElement.childNodes].find(
+          (node) => node.nodeType === Node.TEXT_NODE && node.data === "0",
+        );
+        assert(
+          dynamicText instanceof Text,
+          "dynamic expression did not produce a text node",
+        );
         const originalParent = dynamicText.parentNode;
         const originalChildCount = countElement.childNodes.length;
         button.click();
-        assert(dynamicText.data === "1", "click handler did not update the signal-backed text");
-        assert(dynamicText.parentNode === originalParent, "reactive update replaced the text node");
-        assert(countElement.childNodes.length === originalChildCount, "reactive update rebuilt the parent children");
+        assert(
+          dynamicText.data === "1",
+          "click handler did not update the signal-backed text",
+        );
+        assert(
+          dynamicText.parentNode === originalParent,
+          "reactive update replaced the text node",
+        );
+        assert(
+          countElement.childNodes.length === originalChildCount,
+          "reactive update rebuilt the parent children",
+        );
         button.click();
-        assert(dynamicText.data === "2", "click registered a duplicate event listener");
+        assert(
+          dynamicText.data === "2",
+          "click registered a duplicate event listener",
+        );
 
-        assert(appModule.router.navigate("/users/42?tab=profile#bio"), "dynamic route navigation failed");
+        assert(
+          appModule.router.navigate("/users/42?tab=profile#bio"),
+          "dynamic route navigation failed",
+        );
         const userButton = document.querySelector("#route-increment");
-        assert(document.querySelector("main.page") === appShell, "route navigation replaced the application shell");
-        assert(document.querySelector(".user-page h2")?.textContent === "User 42", "route parameter was not rendered");
-        assert(document.querySelector("#route-query")?.textContent === "Tab: profile", "route query was not rendered");
-        assert(document.querySelector("#route-hash")?.textContent === "Hash: #bio", "route hash was not rendered");
-        assert(userButton instanceof HTMLButtonElement, "route-local button was not rendered");
+        assert(
+          document.querySelector("main.page") === appShell,
+          "route navigation replaced the application shell",
+        );
+        assert(
+          document.querySelector(".user-page h2")?.textContent === "User 42",
+          "route parameter was not rendered",
+        );
+        assert(
+          document.querySelector("#route-query")?.textContent ===
+            "Tab: profile",
+          "route query was not rendered",
+        );
+        assert(
+          document.querySelector("#route-hash")?.textContent === "Hash: #bio",
+          "route hash was not rendered",
+        );
+        assert(
+          userButton instanceof HTMLButtonElement,
+          "route-local button was not rendered",
+        );
         userButton.click();
         const routeLocalCount = document.querySelector("#route-local-count");
-        assert(routeLocalCount?.textContent === "1", "route-local state did not update");
+        assert(
+          routeLocalCount?.textContent === "1",
+          "route-local state did not update",
+        );
         const cleanupBeforeLeave = appModule.getRouteCleanupCount();
-        assert(appModule.router.navigate("/"), "navigation back to the home route failed");
-        assert(document.querySelector("main.page") === appShell, "home navigation replaced the application shell");
-        assert(!userButton.isConnected, "old route DOM remained after navigation");
-        assert(appModule.getRouteCleanupCount() === cleanupBeforeLeave + 1, "route owner cleanup did not run on navigation");
+        assert(
+          appModule.router.navigate("/"),
+          "navigation back to the home route failed",
+        );
+        assert(
+          document.querySelector("main.page") === appShell,
+          "home navigation replaced the application shell",
+        );
+        assert(
+          !userButton.isConnected,
+          "old route DOM remained after navigation",
+        );
+        assert(
+          appModule.getRouteCleanupCount() === cleanupBeforeLeave + 1,
+          "route owner cleanup did not run on navigation",
+        );
         userButton.click();
-        assert(routeLocalCount.textContent === "1", "disposed route listener still updated route-local state");
-        assert(document.querySelector("#count")?.textContent === "Count: 2", "shared application state was lost across routes");
+        assert(
+          routeLocalCount.textContent === "1",
+          "disposed route listener still updated route-local state",
+        );
+        assert(
+          document.querySelector("#count")?.textContent === "Count: 2",
+          "shared application state was lost across routes",
+        );
 
         const retainedHome = document.querySelector("#count");
         const failedNavigation = appModule.router.navigate("/broken");
-        assert(!failedNavigation, "rendering failure reported successful navigation");
-        assert(appModule.router.current().path === "/", "failed navigation changed the current route");
-        assert(document.querySelector("#count") === retainedHome, "failed navigation replaced the existing route DOM");
-        assert(appModule.getRouterError().includes("example route render failed"), "route render error was not reported");
-        assert(appModule.getRouteCleanupCount() === cleanupBeforeLeave + 2, "failed route preparation was not disposed");
-        assert(!appModule.router.navigate("/connected-node"), "connected route node reported a successful navigation");
-        assert(appModule.router.current().path === "/", "connected route node changed the current path");
-        assert(document.querySelector("#count") === retainedHome, "connected route node disturbed active DOM");
+        assert(
+          !failedNavigation,
+          "rendering failure reported successful navigation",
+        );
+        assert(
+          appModule.router.current().path === "/",
+          "failed navigation changed the current route",
+        );
+        assert(
+          document.querySelector("#count") === retainedHome,
+          "failed navigation replaced the existing route DOM",
+        );
+        assert(
+          appModule.getRouterError().includes("example route render failed"),
+          "route render error was not reported",
+        );
+        assert(
+          appModule.getRouteCleanupCount() === cleanupBeforeLeave + 2,
+          "failed route preparation was not disposed",
+        );
+        assert(
+          !appModule.router.navigate("/connected-node"),
+          "connected route node reported a successful navigation",
+        );
+        assert(
+          appModule.router.current().path === "/",
+          "connected route node changed the current path",
+        );
+        assert(
+          document.querySelector("#count") === retainedHome,
+          "connected route node disturbed active DOM",
+        );
 
-        assert(appModule.router.navigate("/unknown-page"), "not-found navigation failed");
-        assert(document.querySelector("#route-not-found")?.textContent === "No Myrid route for /unknown-page",
-          "custom not-found component did not render");
-        assert(appModule.router.navigate("/"), "return from not-found route failed");
+        assert(
+          appModule.router.navigate("/unknown-page"),
+          "not-found navigation failed",
+        );
+        assert(
+          document.querySelector("#route-not-found")?.textContent ===
+            "No Myrid route for /unknown-page",
+          "custom not-found component did not render",
+        );
+        assert(
+          appModule.router.navigate("/"),
+          "return from not-found route failed",
+        );
         const beforeLazyRoute = document.querySelector("#count");
         const lazyNavigation = appModule.router.navigate("/dashboard");
-        assert(lazyNavigation instanceof Promise, "lazy navigation did not return a promise");
-        assert(document.querySelector("#count") === beforeLazyRoute, "lazy navigation hid the active route while loading");
-        assert(appModule.router.navigate("/"), "newer synchronous navigation failed");
-        assert(await lazyNavigation === false, "stale lazy navigation replaced a newer route");
-        assert(document.querySelector("#count") === beforeLazyRoute, "stale lazy navigation replaced active DOM");
-        assert(await appModule.router.navigate("/dashboard"),
-          `lazy dashboard navigation failed at ${appModule.router.current().path}: ${appModule.getRouterError()}`);
-        assert(document.querySelector("#lazy-dashboard")?.textContent === "Lazy dashboard", "lazy component did not render");
-        assert(getComputedStyle(document.querySelector("#lazy-dashboard")).color === "rgb(10, 20, 30)",
-          "lazy stylesheet was not active before route content appeared");
-        assert(performance.getEntriesByName(dashboardUrl).length > 0, "lazy route import did not request its module");
-        assert(appModule.router.current().path === "/dashboard", "lazy navigation did not update route location");
+        assert(
+          lazyNavigation instanceof Promise,
+          "lazy navigation did not return a promise",
+        );
+        assert(
+          document.querySelector("#count") === beforeLazyRoute,
+          "lazy navigation hid the active route while loading",
+        );
+        assert(
+          appModule.router.navigate("/"),
+          "newer synchronous navigation failed",
+        );
+        assert(
+          (await lazyNavigation) === false,
+          "stale lazy navigation replaced a newer route",
+        );
+        assert(
+          document.querySelector("#count") === beforeLazyRoute,
+          "stale lazy navigation replaced active DOM",
+        );
+        assert(
+          await appModule.router.navigate("/dashboard"),
+          `lazy dashboard navigation failed at ${appModule.router.current().path}: ${appModule.getRouterError()}`,
+        );
+        assert(
+          document.querySelector("#lazy-dashboard")?.textContent ===
+            "Lazy dashboard",
+          "lazy component did not render",
+        );
+        assert(
+          getComputedStyle(document.querySelector("#lazy-dashboard")).color ===
+            "rgb(10, 20, 30)",
+          "lazy stylesheet was not active before route content appeared",
+        );
+        assert(
+          performance.getEntriesByName(dashboardUrl).length > 0,
+          "lazy route import did not request its module",
+        );
+        assert(
+          appModule.router.current().path === "/dashboard",
+          "lazy navigation did not update route location",
+        );
         const lazyFailureUrl = location.href;
-        assert(await appModule.router.navigate("/lazy-failure") === false, "failed lazy load reported success");
-        assert(location.href === lazyFailureUrl, "failed lazy navigation changed the browser URL");
-        assert(document.querySelector("#lazy-dashboard") !== null, "failed lazy navigation removed the active route");
+        assert(
+          (await appModule.router.navigate("/lazy-failure")) === false,
+          "failed lazy load reported success",
+        );
+        assert(
+          location.href === lazyFailureUrl,
+          "failed lazy navigation changed the browser URL",
+        );
+        assert(
+          document.querySelector("#lazy-dashboard") !== null,
+          "failed lazy navigation removed the active route",
+        );
         assert(appModule.router.navigate("/"), "return from lazy route failed");
         const userLink = document.querySelector("#route-user-link");
-        assert(userLink instanceof HTMLAnchorElement && userLink.href.endsWith("/users/42?tab=profile#bio"),
-          "router link did not expose a real resolved href");
+        assert(
+          userLink instanceof HTMLAnchorElement &&
+            userLink.href.endsWith("/users/42?tab=profile#bio"),
+          "router link did not expose a real resolved href",
+        );
         const dispatchUnintercepted = (element, event, message) => {
           let intercepted = false;
           const observer = (clickEvent) => {
@@ -297,19 +648,39 @@
           element.dispatchEvent(event);
           assert(!intercepted, message);
         };
-        const linkClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
+        const linkClick = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        });
         userLink.dispatchEvent(linkClick);
-        assert(linkClick.defaultPrevented, "eligible same-origin link was not intercepted");
-        assert(appModule.router.current().params.id === "42", "link navigation did not match its dynamic parameter");
+        assert(
+          linkClick.defaultPrevented,
+          "eligible same-origin link was not intercepted",
+        );
+        assert(
+          appModule.router.current().params.id === "42",
+          "link navigation did not match its dynamic parameter",
+        );
 
-        const backPromise = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        const backPromise = new Promise((resolve) =>
+          window.addEventListener("popstate", resolve, { once: true }),
+        );
         window.history.back();
         await backPromise;
-        assert(appModule.router.current().path === "/", "browser back did not restore the previous route");
-        const forwardPromise = new Promise((resolve) => window.addEventListener("popstate", resolve, { once: true }));
+        assert(
+          appModule.router.current().path === "/",
+          "browser back did not restore the previous route",
+        );
+        const forwardPromise = new Promise((resolve) =>
+          window.addEventListener("popstate", resolve, { once: true }),
+        );
         window.history.forward();
         await forwardPromise;
-        assert(appModule.router.current().params.id === "42", "browser forward did not restore the dynamic route");
+        assert(
+          appModule.router.current().params.id === "42",
+          "browser forward did not restore the dynamic route",
+        );
 
         const currentPath = appModule.router.current().path;
         const modifiedClick = new MouseEvent("click", {
@@ -318,54 +689,648 @@
           button: 0,
           ctrlKey: true,
         });
-        dispatchUnintercepted(userLink, modifiedClick, "modified click was intercepted");
-        const secondaryClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 1 });
-        dispatchUnintercepted(userLink, secondaryClick, "non-primary click was intercepted");
+        dispatchUnintercepted(
+          userLink,
+          modifiedClick,
+          "modified click was intercepted",
+        );
+        const secondaryClick = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 1,
+        });
+        dispatchUnintercepted(
+          userLink,
+          secondaryClick,
+          "non-primary click was intercepted",
+        );
         const targetLink = document.createElement("a");
         targetLink.href = appModule.router.href("/");
         targetLink.target = "_blank";
         appShell.append(targetLink);
-        const targetClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-        dispatchUnintercepted(targetLink, targetClick, "explicit target link was intercepted");
+        const targetClick = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        });
+        dispatchUnintercepted(
+          targetLink,
+          targetClick,
+          "explicit target link was intercepted",
+        );
         targetLink.remove();
         const downloadLink = document.createElement("a");
         downloadLink.href = appModule.router.href("/");
         downloadLink.download = "home.html";
         appShell.append(downloadLink);
-        const downloadClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-        dispatchUnintercepted(downloadLink, downloadClick, "download link was intercepted");
+        const downloadClick = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        });
+        dispatchUnintercepted(
+          downloadLink,
+          downloadClick,
+          "download link was intercepted",
+        );
         downloadLink.remove();
         const externalRelLink = document.createElement("a");
         externalRelLink.href = appModule.router.href("/");
         externalRelLink.rel = "external";
         appShell.append(externalRelLink);
-        const externalRelClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-        dispatchUnintercepted(externalRelLink, externalRelClick, "rel=external link was intercepted");
+        const externalRelClick = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        });
+        dispatchUnintercepted(
+          externalRelLink,
+          externalRelClick,
+          "rel=external link was intercepted",
+        );
         externalRelLink.remove();
         const externalLink = document.createElement("a");
         externalLink.href = "https://example.invalid/";
         appShell.append(externalLink);
-        const externalClick = new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 });
-        dispatchUnintercepted(externalLink, externalClick, "external link was intercepted");
+        const externalClick = new MouseEvent("click", {
+          bubbles: true,
+          cancelable: true,
+          button: 0,
+        });
+        dispatchUnintercepted(
+          externalLink,
+          externalClick,
+          "external link was intercepted",
+        );
         externalLink.remove();
-        assert(appModule.router.current().path === currentPath, "ineligible link changed the current route");
+        assert(
+          appModule.router.current().path === currentPath,
+          "ineligible link changed the current route",
+        );
 
-        assert(appModule.router.navigate("/"), "navigation to home before remount failed");
+        assert(
+          appModule.router.navigate("/"),
+          "navigation to home before remount failed",
+        );
         const appRoot = document.querySelector("#app");
         const replacementApp = appModule.mountApp(appRoot);
-        assert(!dynamicText.isConnected, "replacing a mount did not remove the previous app DOM");
+        assert(
+          !dynamicText.isConnected,
+          "replacing a mount did not remove the previous app DOM",
+        );
         mountedApp.dispose();
         mountedApp.dispose();
         const replacementButton = document.querySelector("#increment");
-        const replacementText = [...document.querySelector("#count").childNodes]
-          .find((node) => node.nodeType === Node.TEXT_NODE && node.data === "0");
-        assert(replacementButton instanceof HTMLButtonElement, "replacement app did not mount");
-        assert(replacementText instanceof Text, "replacement app did not create its reactive text node");
+        const replacementText = [
+          ...document.querySelector("#count").childNodes,
+        ].find((node) => node.nodeType === Node.TEXT_NODE && node.data === "0");
+        assert(
+          replacementButton instanceof HTMLButtonElement,
+          "replacement app did not mount",
+        );
+        assert(
+          replacementText instanceof Text,
+          "replacement app did not create its reactive text node",
+        );
         replacementButton.click();
-        assert(replacementText.data === "1", "replacement app event handler did not update state");
+        assert(
+          replacementText.data === "1",
+          "replacement app event handler did not update state",
+        );
         replacementApp.dispose();
         replacementApp.dispose();
-        assert(appRoot.childNodes.length === 0, "unmount did not remove the generated app DOM");
+        assert(
+          appRoot.childNodes.length === 0,
+          "unmount did not remove the generated app DOM",
+        );
+
+        const uiHost = document.createElement("div");
+        document.body.appendChild(uiHost);
+        const fieldOwner = createOwner(() => {
+          const field = FormField({
+            label: "Email address",
+            description: "Used for account notices.",
+            error: "Enter a valid address.",
+            children: Input({ type: "email", required: true }),
+          });
+          uiHost.appendChild(field);
+        });
+        const fieldControl = uiHost.querySelector("input");
+        assert(
+          fieldControl instanceof HTMLInputElement,
+          "UI field did not render its input",
+        );
+        assert(
+          fieldControl.id.length > 0,
+          "UI field did not assign a control id",
+        );
+        assert(
+          uiHost.querySelector("label").htmlFor === fieldControl.id,
+          "UI label was not associated with its input",
+        );
+        assert(
+          fieldControl.getAttribute("aria-invalid") === "true",
+          "UI field error did not mark the control invalid",
+        );
+        assert(
+          fieldControl
+            .getAttribute("aria-describedby")
+            .includes(`${fieldControl.id}-description`),
+          "UI field description was not announced by the control",
+        );
+        fieldOwner.dispose();
+
+        let tabs;
+        const tabsOwner = createOwner(() => {
+          tabs = Tabs({
+            label: "Account sections",
+            items: [
+              { id: "profile", label: "Profile", content: "Profile panel" },
+              { id: "security", label: "Security", content: "Security panel" },
+            ],
+          });
+          uiHost.appendChild(tabs);
+        });
+        const tabButtons = [...tabs.querySelectorAll('[role="tab"]')];
+        assert(
+          tabButtons[0].getAttribute("aria-selected") === "true",
+          "Tabs did not select the first enabled item",
+        );
+        tabButtons[0].focus();
+        tabButtons[0].dispatchEvent(
+          new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+        );
+        assert(
+          tabButtons[1].getAttribute("aria-selected") === "true",
+          "ArrowRight did not select the next tab",
+        );
+        assert(
+          document.activeElement === tabButtons[1],
+          "ArrowRight did not move tab focus",
+        );
+        tabsOwner.dispose();
+
+        let selectedPlan = "basic";
+        let selectedPage = 1;
+        let menuSelected = 0;
+        let advancedNodes;
+        const advancedOwner = createOwner(() => {
+          const radio = RadioGroup({
+            name: "plan",
+            label: "Plan",
+            value: "basic",
+            options: [
+              { value: "basic", label: "Basic" },
+              { value: "pro", label: "Pro" },
+            ],
+            onChange: (value) => (selectedPlan = value),
+          });
+          const slider = Slider({ label: "Volume", value: 40 });
+          const menu = Menubar({
+            items: [
+              { label: "File", onSelect: () => {} },
+              { label: "Edit", onSelect: () => {} },
+            ],
+          });
+          const popover = Popover({ label: "Details", children: "Extra details" });
+          const tooltip = Tooltip({ label: "Helpful text", children: "Focus me" });
+          const contextMenu = ContextMenu({
+            label: "Actions",
+            items: [{ label: "Rename", onSelect: () => (menuSelected += 1) }],
+            children: "Context target",
+          });
+          const dropdown = DropdownMenu({
+            label: "Options",
+            items: [{ label: "Choose", onSelect: () => (menuSelected += 1) }],
+          });
+          const pagination = Pagination({
+            page: 1,
+            pages: 3,
+            onChange: (page) => (selectedPage = page),
+          });
+          advancedNodes = [
+            radio,
+            slider,
+            menu,
+            popover,
+            tooltip,
+            contextMenu,
+            dropdown,
+            pagination,
+            Breadcrumbs({ items: [{ label: "Home", href: "/" }, { label: "Current" }] }),
+            NavigationMenu({ items: [{ label: "Home", href: "/", current: true }] }),
+            Combobox({ label: "City", options: ["Santo Domingo", "Santiago"] }),
+            Listbox({ label: "Region", children: [new Option("North", "north")] }),
+            ScrollArea({ label: "Scrollable content", children: "Content" }),
+            Table({ headers: ["Name"], rows: [["Myrid"]], caption: "Users" }),
+            Separator(),
+            FormControl({ label: "Auxiliary", children: Input() }),
+            Notification({ message: "Saved" }),
+            Sheet({ open: false, label: "Settings" }),
+            AlertDialog({ open: false, label: "Delete item?" }),
+          ];
+          uiHost.append(...advancedNodes);
+        });
+        const radioInputs = advancedNodes[0].querySelectorAll('input[type="radio"]');
+        radioInputs[1].click();
+        assert(selectedPlan === "pro", "RadioGroup did not report its selected value");
+        const sliderInput = advancedNodes[1].querySelector("input");
+        sliderInput.value = "72";
+        sliderInput.dispatchEvent(new Event("input", { bubbles: true }));
+        assert(advancedNodes[1].querySelector("output").value === "72", "Slider output did not track input");
+        const menubarButtons = advancedNodes[2].querySelectorAll("button");
+        menubarButtons[0].focus();
+        menubarButtons[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+        assert(document.activeElement === menubarButtons[1], "Menubar arrow navigation did not move focus");
+        const popover = advancedNodes[3];
+        popover.querySelector("summary").click();
+        assert(popover.open, "Popover disclosure did not open");
+        const tooltip = advancedNodes[4];
+        tooltip.focus();
+        assert(!tooltip.querySelector('[role="tooltip"]').hidden, "Tooltip did not appear on keyboard focus");
+        const contextMenu = advancedNodes[5];
+        contextMenu.focus();
+        contextMenu.dispatchEvent(new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true }));
+        assert(!contextMenu.querySelector('[role="menu"]').hidden, "ContextMenu did not open from the keyboard");
+        contextMenu.querySelector('[role="menuitem"]').click();
+        assert(menuSelected === 1, "ContextMenu item did not invoke its action");
+        const dropdown = advancedNodes[6];
+        dropdown.open = true;
+        dropdown.querySelector('[role="menuitem"]').click();
+        assert(menuSelected === 2 && !dropdown.open, "DropdownMenu did not select and close");
+        advancedNodes[7].querySelectorAll("button")[2].click();
+        assert(selectedPage === 2, "Pagination did not report the next page");
+        assert(advancedNodes[8].querySelector('[aria-current="page"]')?.textContent === "Current", "Breadcrumbs did not mark the current page");
+        assert(advancedNodes[18].getAttribute("role") === "alertdialog", "AlertDialog did not expose urgent dialog semantics");
+        advancedOwner.dispose();
+
+        const guardResolvers = new Map();
+        const navigationSnapshots = [];
+        const nestedRouter = createNestedRouter(
+          [
+            {
+              path: "/teams",
+              layout: (props) => {
+                const layout = document.createElement("section");
+                layout.setAttribute("data-nested-layout", "");
+                insert(layout, () => props.children);
+                return layout;
+              },
+              loadData: () => ({ shell: "ready" }),
+              children: [
+                {
+                  path: ":teamId",
+                  beforeEnter: (location) =>
+                    new Promise((resolve) =>
+                      guardResolvers.set(location.params.teamId, resolve),
+                    ),
+                  loadData: (location) => ({ team: location.params.teamId }),
+                  load: async () => (location) => {
+                    const page = document.createElement("p");
+                    page.textContent = `${location.params.teamId}:${location.data["/teams"]?.shell}:${location.data["/teams/:teamId"]?.team}`;
+                    return page;
+                  },
+                },
+              ],
+            },
+          ],
+          {
+            beforeNavigate: () => true,
+          },
+        );
+        const stopNavigation = nestedRouter.onNavigation((snapshot) =>
+          navigationSnapshots.push(snapshot.pending),
+        );
+        let nestedView;
+        const nestedOwner = createOwner(() => {
+          nestedView = RouterView({ router: nestedRouter });
+          uiHost.appendChild(nestedView);
+        });
+        const obsoleteNavigation = nestedRouter.navigate("/teams/7");
+        const currentNavigation = nestedRouter.navigate("/teams/8");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert(guardResolvers.has("8"), "nested route guard was not called");
+        guardResolvers.get("8")(true);
+        assert(!(await obsoleteNavigation), "obsolete nested navigation was not cancelled");
+        assert(await currentNavigation, "nested guarded route navigation failed");
+        assert(
+          nestedView.querySelector("[data-nested-layout] p")?.textContent ===
+            "8:ready:8",
+          "nested layout or route loader data was not rendered with the lazy page",
+        );
+        assert(
+          navigationSnapshots.includes(true) &&
+            navigationSnapshots.at(-1) === false,
+          "router did not publish pending and settled navigation states",
+        );
+        stopNavigation();
+        nestedOwner.dispose();
+        history.replaceState(history.state, "", "/");
+
+        const dialogTrigger = document.createElement("button");
+        dialogTrigger.textContent = "Open dialog";
+        document.body.appendChild(dialogTrigger);
+        dialogTrigger.focus();
+        let dialogClosed = 0;
+        let dialogOwner;
+        dialogOwner = createOwner(() => {
+          const dialog = Dialog({
+            open: true,
+            title: "Confirm changes",
+            onClose: () => {
+              dialogClosed += 1;
+            },
+            children: [
+              document.createElement("button"),
+              document.createElement("button"),
+            ],
+          });
+          uiHost.appendChild(dialog);
+        });
+        const dialog = [...uiHost.querySelectorAll("dialog")].at(-1);
+        await Promise.resolve();
+        assert(
+          dialog.open,
+          "Dialog did not enter native modal state after mount",
+        );
+        const dialogButtons = [...dialog.querySelectorAll("button")];
+        dialogButtons.at(-1).focus();
+        dialog.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Tab",
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        assert(
+          document.activeElement === dialogButtons[0],
+          "Dialog Tab key did not wrap focus to the first control",
+        );
+        dialog.dispatchEvent(new Event("cancel", { cancelable: true }));
+        assert(
+          !dialog.open && dialogClosed === 1,
+          "Dialog Escape cancellation did not close through its callback",
+        );
+        assert(
+          document.activeElement === dialogTrigger,
+          "Dialog did not restore focus to its trigger",
+        );
+        dialogOwner.dispose();
+        dialogTrigger.remove();
+
+        const list = document.createElement("ul");
+        uiHost.appendChild(list);
+        const listItems = signal([
+          { id: "a", label: "Alpha" },
+          { id: "b", label: "Beta" },
+        ]);
+        let itemCleanups = 0;
+        const listOwner = createOwner(() =>
+          keyed(
+            list,
+            () => listItems.get(),
+            (item) => item.id,
+            (getItem, getIndex) => {
+              const item = document.createElement("li");
+              effect(() => {
+                item.textContent = `${getIndex()}:${getItem().label}`;
+              });
+              onCleanup(() => {
+                itemCleanups += 1;
+              });
+              return item;
+            },
+          ),
+        );
+        const originalAlpha = list.children[0];
+        const originalBeta = list.children[1];
+        listItems.set([
+          { id: "b", label: "Beta updated" },
+          { id: "a", label: "Alpha updated" },
+        ]);
+        assert(
+          list.children[0] === originalBeta &&
+            list.children[1] === originalAlpha,
+          "keyed reconciliation did not reorder and reuse stable DOM nodes",
+        );
+        assert(
+          originalBeta.textContent === "0:Beta updated" &&
+            originalAlpha.textContent === "1:Alpha updated",
+          "keyed item and index accessors did not update",
+        );
+        listItems.set([
+          { id: "a", label: "Alpha retained" },
+          { id: "c", label: "Gamma" },
+        ]);
+        assert(
+          itemCleanups === 1,
+          "keyed removal did not clean up its removed item owner",
+        );
+        listOwner.dispose();
+        assert(
+          itemCleanups === 3,
+          "keyed list disposal did not clean remaining item owners",
+        );
+
+        let ownedRef;
+        let refNode;
+        const refOwner = createOwner(() => {
+          refNode = document.createElement("span");
+          ownedRef = { current: null };
+          setProp(refNode, "ref", ownedRef);
+          uiHost.appendChild(refNode);
+          assert(
+            ownedRef.current === refNode,
+            "DOM ref did not receive its element",
+          );
+        });
+        refOwner.dispose();
+        assert(
+          ownedRef.current === null,
+          "DOM ref was not cleared on disposal",
+        );
+
+        const boundaryFailure = signal(false);
+        let boundaryReset;
+        let boundaryErrors = 0;
+        let boundaryOwner;
+        boundaryOwner = createOwner(() => {
+          const boundary = ErrorBoundary({
+            children: createChildren((parent) => {
+              const content = document.createElement("span");
+              parent.appendChild(content);
+              effect(() => {
+                if (boundaryFailure.get()) throw new Error("local failure");
+                content.textContent = "Healthy content";
+              });
+            }),
+            fallback: (error, reset) => {
+              boundaryReset = reset;
+              const message = document.createElement("p");
+              message.setAttribute("role", "alert");
+              message.textContent = error.message;
+              return message;
+            },
+            onError: () => {
+              boundaryErrors += 1;
+            },
+          });
+          uiHost.appendChild(boundary);
+        });
+        assert(
+          uiHost.textContent.includes("Healthy content"),
+          "ErrorBoundary did not mount its child content",
+        );
+        boundaryFailure.set(true);
+        assert(
+          uiHost.querySelector('[data-myrid-error-boundary] [role="alert"]')
+            ?.textContent === "local failure",
+          `ErrorBoundary did not replace failed content with its fallback: ${uiHost.innerHTML} (${boundaryErrors} reported)`,
+        );
+        assert(
+          boundaryErrors === 1,
+          "ErrorBoundary did not report its contained error",
+        );
+        boundaryFailure.set(false);
+        boundaryReset();
+        assert(
+          uiHost.textContent.includes("Healthy content"),
+          "ErrorBoundary reset did not remount its child",
+        );
+        boundaryOwner.dispose();
+
+        const nestedBoundaryFailure = signal(false);
+        let parentBoundaryOwner;
+        parentBoundaryOwner = createOwner(() => {
+          const parentBoundary = ErrorBoundary({
+            children: createChildren((parent) => {
+              const nestedBoundary = ErrorBoundary({
+                children: createChildren((nestedParent) => {
+                  const nestedContent = document.createElement("span");
+                  nestedParent.appendChild(nestedContent);
+                  effect(() => {
+                    if (nestedBoundaryFailure.get())
+                      throw new Error("nested child failed");
+                    nestedContent.textContent = "Nested content";
+                  });
+                }),
+                fallback: () => {
+                  throw new Error("nested fallback failed");
+                },
+              });
+              parent.appendChild(nestedBoundary);
+            }),
+            fallback: (error) => {
+              const message = document.createElement("p");
+              message.setAttribute("role", "alert");
+              message.textContent = error.message;
+              return message;
+            },
+          });
+          uiHost.appendChild(parentBoundary);
+        });
+        nestedBoundaryFailure.set(true);
+        assert(
+          uiHost.querySelector('[data-myrid-error-boundary] [role="alert"]')
+            ?.textContent === "nested fallback failed",
+          "an error thrown by a child boundary fallback did not reach its parent boundary",
+        );
+        parentBoundaryOwner.dispose();
+
+        const requestResolvers = new Map();
+        const requestRejectors = new Map();
+        const regionKey = signal("summary");
+        let regionResource;
+        let regionOwner;
+        regionOwner = createOwner(() => {
+          regionResource = resource(
+            () => regionKey.get(),
+            (key) =>
+              new Promise((resolve, reject) => {
+                requestResolvers.set(key, resolve);
+                requestRejectors.set(key, reject);
+              }),
+            { keepPreviousData: true },
+          );
+          const region = ResourceBoundary({
+            resource: regionResource,
+            render: (data, state) => {
+              const content = document.createElement("p");
+              content.textContent = state.refreshing
+                ? `${data} (refreshing)`
+                : data;
+              return content;
+            },
+            error: (error) => {
+              const content = document.createElement("p");
+              content.setAttribute("role", "alert");
+              content.textContent = error.message;
+              return content;
+            },
+          });
+          uiHost.appendChild(region);
+        });
+        const asyncRegion = uiHost.querySelector("[data-myrid-resource]");
+        assert(
+          asyncRegion
+            ?.querySelector('[role="status"]')
+            ?.getAttribute("aria-busy") === "true",
+          "ResourceBoundary did not show its local pending state",
+        );
+        await Promise.resolve();
+        requestResolvers.get("summary")("Summary loaded");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert(
+          asyncRegion.textContent === "Summary loaded",
+          "ResourceBoundary did not render resolved data",
+        );
+        regionKey.set("summary-refresh");
+        assert(
+          asyncRegion.textContent === "Summary loaded (refreshing)",
+          "ResourceBoundary did not retain stale data during refresh",
+        );
+        await Promise.resolve();
+        requestRejectors.get("summary-refresh")(
+          new Error("summary unavailable"),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert(
+          asyncRegion.querySelector('[role="alert"]')?.textContent ===
+            "summary unavailable",
+          "ResourceBoundary did not keep the async failure local",
+        );
+        regionOwner.dispose();
+
+        const phaseValue = signal(0);
+        const phaseOrder = [];
+        const stopLayout = effect(
+          () => phaseOrder.push(`layout:${phaseValue.get()}`),
+          { phase: "layout" },
+        );
+        const stopPost = effect(
+          () => phaseOrder.push(`post:${phaseValue.get()}`),
+          { phase: "post" },
+        );
+        phaseValue.set(1);
+        assert(
+          phaseOrder.join(",") === "layout:0,post:0",
+          "scheduled effects did not run once synchronously during setup",
+        );
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert(
+          phaseOrder.join(",") === "layout:0,post:0,layout:1,post:1",
+          "layout and post effects did not run in separate browser phases",
+        );
+        stopLayout();
+        stopPost();
+
+        uiHost.remove();
+        replacementApp.dispose();
+        assert(
+          appRoot.childNodes.length === 0,
+          "unmount did not remove the generated app DOM",
+        );
 
         // Component composition, independent lifecycle, lazy children, signal props, and error cleanup.
         const instanceAHost = document.createElement("div");
@@ -385,33 +1350,74 @@
           const btn = document.createElement("button");
           btn.textContent = "+";
           listen(btn, "click", () => local.update((n) => n + 1));
-          insert(out, () => `${props.name}:${local.get()}:${props.shared.get()}`);
+          insert(
+            out,
+            () => `${props.name}:${local.get()}:${props.shared.get()}`,
+          );
           onCleanup(() => disposedLog.push(props.name));
           root.append(out, btn);
           return root;
         }
 
         const sharedCount = signal(10);
-        const handleA = mount(CounterWidget, instanceAHost, { name: "A", initial: 1, shared: sharedCount });
-        const handleB = mount(CounterWidget, instanceBHost, { name: "B", initial: 5, shared: sharedCount });
-        assert(instanceAHost.textContent === "A:1:10+", "instance A did not mount");
-        assert(instanceBHost.textContent === "B:5:10+", "instance B did not mount");
+        const handleA = mount(CounterWidget, instanceAHost, {
+          name: "A",
+          initial: 1,
+          shared: sharedCount,
+        });
+        const handleB = mount(CounterWidget, instanceBHost, {
+          name: "B",
+          initial: 5,
+          shared: sharedCount,
+        });
+        assert(
+          instanceAHost.textContent === "A:1:10+",
+          "instance A did not mount",
+        );
+        assert(
+          instanceBHost.textContent === "B:5:10+",
+          "instance B did not mount",
+        );
         instanceAHost.querySelector("button").click();
-        assert(instanceAHost.textContent === "A:2:10+", "instance A local signal failed");
-        assert(instanceBHost.textContent === "B:5:10+", "instance B leaked state from A");
+        assert(
+          instanceAHost.textContent === "A:2:10+",
+          "instance A local signal failed",
+        );
+        assert(
+          instanceBHost.textContent === "B:5:10+",
+          "instance B leaked state from A",
+        );
         sharedCount.set(20);
-        assert(instanceAHost.textContent === "A:2:20+", "signal prop did not update instance A");
-        assert(instanceBHost.textContent === "B:5:20+", "signal prop did not update instance B");
+        assert(
+          instanceAHost.textContent === "A:2:20+",
+          "signal prop did not update instance A",
+        );
+        assert(
+          instanceBHost.textContent === "B:5:20+",
+          "signal prop did not update instance B",
+        );
         assert(unrelatedRuns === 1, "unrelated signal reran unexpectedly");
 
         handleA.dispose();
         handleA.dispose();
-        assert(instanceAHost.childNodes.length === 0, "disposing A did not remove A DOM");
-        assert(disposedLog.length === 1 && disposedLog[0] === "A", "disposing A did not run cleanup once");
+        assert(
+          instanceAHost.childNodes.length === 0,
+          "disposing A did not remove A DOM",
+        );
+        assert(
+          disposedLog.length === 1 && disposedLog[0] === "A",
+          "disposing A did not run cleanup once",
+        );
         instanceBHost.querySelector("button").click();
-        assert(instanceBHost.textContent === "B:6:20+", "disposing A affected unrelated instance B");
+        assert(
+          instanceBHost.textContent === "B:6:20+",
+          "disposing A affected unrelated instance B",
+        );
         handleB.dispose();
-        assert(disposedLog.length === 2 && disposedLog[1] === "B", "disposing B did not run cleanup once");
+        assert(
+          disposedLog.length === 2 && disposedLog[1] === "B",
+          "disposing B did not run cleanup once",
+        );
 
         // Lazy children: unmounted slot never runs; mounted slot belongs to receiving component.
         let unmountedSlotCalls = 0;
@@ -424,8 +1430,13 @@
         function IgnoreChildren() {
           return document.createElement("div");
         }
-        const ignoreHandle = mount(IgnoreChildren, slotHost, { children: dropChildren });
-        assert(unmountedSlotCalls === 0, "unused children callback executed eagerly");
+        const ignoreHandle = mount(IgnoreChildren, slotHost, {
+          children: dropChildren,
+        });
+        assert(
+          unmountedSlotCalls === 0,
+          "unused children callback executed eagerly",
+        );
         ignoreHandle.dispose();
 
         function SlotBox(props) {
@@ -449,8 +1460,14 @@
         assert(mountedSlotClicks === 1, "slot listener did not fire");
         slotHandle.dispose();
         slotButton.click();
-        assert(mountedSlotClicks === 1, "disposing parent did not abort slot listener");
-        assert(mountedSlotCleanups === 1, "disposing parent did not run slot cleanup once");
+        assert(
+          mountedSlotClicks === 1,
+          "disposing parent did not abort slot listener",
+        );
+        assert(
+          mountedSlotCleanups === 1,
+          "disposing parent did not run slot cleanup once",
+        );
 
         // Plain functions in child position must not be called as child renderers.
         let strayFnCalled = false;
@@ -462,7 +1479,10 @@
           });
           return el;
         }, plainFnHost);
-        assert(!strayFnCalled, "plain function was erroneously executed as ChildContent");
+        assert(
+          !strayFnCalled,
+          "plain function was erroneously executed as ChildContent",
+        );
         plainFnHandle.dispose();
 
         // Conditional component toggling disposes old listener/cleanup and mounts a fresh instance.
@@ -492,14 +1512,23 @@
         firstCondBtn.click();
         show.set(false);
         firstCondBtn.click();
-        assert(condClicks === 1 && condCleanups === 1, "toggling off did not dispose conditional component");
+        assert(
+          condClicks === 1 && condCleanups === 1,
+          "toggling off did not dispose conditional component",
+        );
         show.set(true);
         const secondCondBtn = condHost.querySelector("button");
-        assert(secondCondBtn !== firstCondBtn, "toggling back on did not mount a fresh component");
+        assert(
+          secondCondBtn !== firstCondBtn,
+          "toggling back on did not mount a fresh component",
+        );
         secondCondBtn.click();
         assert(condClicks === 2, "fresh conditional component did not respond");
         condHandle.dispose();
-        assert(condCleanups === 2, "disposing parent did not dispose active conditional component");
+        assert(
+          condCleanups === 2,
+          "disposing parent did not dispose active conditional component",
+        );
 
         // setProp updates class, disabled, value, and checked directly.
         const input = document.createElement("input");
@@ -507,11 +1536,20 @@
         setProp(input, "checked", true);
         setProp(input, "disabled", true);
         setProp(input, "class", "toggle");
-        assert(input.checked === true && input.disabled === true, "boolean props were not set");
-        assert(input.getAttribute("class") === "toggle", "class attribute was not set");
+        assert(
+          input.checked === true && input.disabled === true,
+          "boolean props were not set",
+        );
+        assert(
+          input.getAttribute("class") === "toggle",
+          "class attribute was not set",
+        );
         setProp(input, "disabled", false);
         setProp(input, "class", null);
-        assert(input.disabled === false && !input.hasAttribute("disabled"), "disabled was not cleared");
+        assert(
+          input.disabled === false && !input.hasAttribute("disabled"),
+          "disabled was not cleared",
+        );
         assert(!input.hasAttribute("class"), "null attribute was not removed");
 
         // Component render failure cleans up partial work and leaves target untouched.
@@ -538,8 +1576,14 @@
         }
         errBtn.click();
         assert(threwRenderError, "component render error did not propagate");
-        assert(partialCleanup === 1 && partialClicks === 0, "partial component ownership was not cleaned up");
-        assert(errHost.textContent === "keep", "failed mount replaced existing target DOM");
+        assert(
+          partialCleanup === 1 && partialClicks === 0,
+          "partial component ownership was not cleaned up",
+        );
+        assert(
+          errHost.textContent === "keep",
+          "failed mount replaced existing target DOM",
+        );
 
         // Non-Node component return value fails cleanly with cleanup.
         let nonNodeCleanup = 0;
@@ -554,7 +1598,10 @@
         } catch (error) {
           threwNonNode = error instanceof TypeError;
         }
-        assert(threwNonNode && nonNodeCleanup === 1, "non-Node return did not fail and clean up");
+        assert(
+          threwNonNode && nonNodeCleanup === 1,
+          "non-Node return did not fail and clean up",
+        );
 
         // Array children matching MyridChildren mount in order and dispose owned slots.
         const arrayHost = document.createElement("div");
@@ -582,28 +1629,49 @@
           });
           return box;
         }, arrayHost);
-        assert(arrayHost.textContent === "AB!3", "array children did not mount in order");
+        assert(
+          arrayHost.textContent === "AB!3",
+          "array children did not mount in order",
+        );
         arrayBtn.click();
         assert(arraySlotClicks === 1, "array child listener did not fire");
         arrayMode.set(false);
         arrayBtn.click();
-        assert(arrayHost.textContent === "flat", "switching away from array children failed");
-        assert(arraySlotClicks === 1 && arraySlotCleanups === 1, "array child owner was not disposed");
+        assert(
+          arrayHost.textContent === "flat",
+          "switching away from array children failed",
+        );
+        assert(
+          arraySlotClicks === 1 && arraySlotCleanups === 1,
+          "array child owner was not disposed",
+        );
         arrayHandle.dispose();
 
         // Lazy router initialization, concurrent navigations, popstate, multiple views, and disposal.
-        const routerRecord = manifest.modules.find((module) => module.id === "@myrid/router");
+        const routerRecord = manifest.modules.find(
+          (module) => module.id === "@myrid/router",
+        );
         assert(routerRecord, "generated router module was not recorded");
-        const routerModule = await import(new URL(routerRecord.file, buildRoot));
-        const generatedRuntime = await import(new URL(manifest.runtime.file, buildRoot));
+        const routerModule = await import(
+          new URL(routerRecord.file, buildRoot)
+        );
+        const generatedRuntime = await import(
+          new URL(manifest.runtime.file, buildRoot)
+        );
         const mountRouteView = (router, host) =>
-          generatedRuntime.mount(() => routerModule.RouterView({ router }), host);
+          generatedRuntime.mount(
+            () => routerModule.RouterView({ router }),
+            host,
+          );
         const deferred = () => {
           let resolve;
-          const promise = new Promise((complete) => { resolve = complete; });
+          const promise = new Promise((complete) => {
+            resolve = complete;
+          });
           return { promise, resolve };
         };
-        const nextBrowserTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+        const nextBrowserTask = () =>
+          new Promise((resolve) => setTimeout(resolve, 0));
         const routeNode = (text) => {
           const node = document.createElement("p");
           node.textContent = text;
@@ -613,26 +1681,38 @@
         const initialGate = deferred();
         let initialLoadCalls = 0;
         history.replaceState(history.state, "", `${phaseOneBase}/initial`);
-        const initialRouter = routerModule.createRouter([
-          {
-            path: "/initial",
-            load: () => {
-              initialLoadCalls += 1;
-              return initialGate.promise;
+        const initialRouter = routerModule.createRouter(
+          [
+            {
+              path: "/initial",
+              load: () => {
+                initialLoadCalls += 1;
+                return initialGate.promise;
+              },
             },
-          },
-        ], { basePath: phaseOneBase });
+          ],
+          { basePath: phaseOneBase },
+        );
         const initialHostA = document.createElement("div");
         const initialHostB = document.createElement("div");
         document.body.append(initialHostA, initialHostB);
         const initialMountA = mountRouteView(initialRouter, initialHostA);
         const initialMountB = mountRouteView(initialRouter, initialHostB);
         await nextBrowserTask();
-        assert(initialLoadCalls === 1, "multiple RouterViews invoked the initial lazy loader more than once");
+        assert(
+          initialLoadCalls === 1,
+          "multiple RouterViews invoked the initial lazy loader more than once",
+        );
         initialGate.resolve(() => routeNode("initial lazy route"));
         await nextBrowserTask();
-        assert(initialHostA.textContent === "initial lazy route", "first initial lazy outlet did not render");
-        assert(initialHostB.textContent === "initial lazy route", "second initial lazy outlet did not render");
+        assert(
+          initialHostA.textContent === "initial lazy route",
+          "first initial lazy outlet did not render",
+        );
+        assert(
+          initialHostB.textContent === "initial lazy route",
+          "second initial lazy outlet did not render",
+        );
         initialMountA.dispose();
         initialMountB.dispose();
         initialHostA.remove();
@@ -647,68 +1727,141 @@
         let popLoads = 0;
         let disposeLoads = 0;
         history.replaceState(history.state, "", `${phaseOneBase}/`);
-        const raceRouter = routerModule.createRouter([
-          { path: "/", component: () => routeNode("race root") },
-          { path: "/slow", load: () => { slowLoads += 1; return slowGate.promise; } },
-          { path: "/fast", load: () => { fastLoads += 1; return fastGate.promise; } },
-          { path: "/pop", load: () => { popLoads += 1; return popGate.promise; } },
-          { path: "/dispose", load: () => { disposeLoads += 1; return disposeGate.promise; } },
-        ], { basePath: phaseOneBase });
+        const raceRouter = routerModule.createRouter(
+          [
+            { path: "/", component: () => routeNode("race root") },
+            {
+              path: "/slow",
+              load: () => {
+                slowLoads += 1;
+                return slowGate.promise;
+              },
+            },
+            {
+              path: "/fast",
+              load: () => {
+                fastLoads += 1;
+                return fastGate.promise;
+              },
+            },
+            {
+              path: "/pop",
+              load: () => {
+                popLoads += 1;
+                return popGate.promise;
+              },
+            },
+            {
+              path: "/dispose",
+              load: () => {
+                disposeLoads += 1;
+                return disposeGate.promise;
+              },
+            },
+          ],
+          { basePath: phaseOneBase },
+        );
         const raceHostA = document.createElement("div");
         const raceHostB = document.createElement("div");
         document.body.append(raceHostA, raceHostB);
         const raceMountA = mountRouteView(raceRouter, raceHostA);
         const raceMountB = mountRouteView(raceRouter, raceHostB);
-        assert(raceHostA.textContent === "race root" && raceHostB.textContent === "race root",
-          "both RouterViews did not render the initial static route");
+        assert(
+          raceHostA.textContent === "race root" &&
+            raceHostB.textContent === "race root",
+          "both RouterViews did not render the initial static route",
+        );
 
         const slowNavigation = raceRouter.navigate("/slow");
         const fastNavigation = raceRouter.navigate("/fast");
         await nextBrowserTask();
-        assert(slowLoads === 1 && fastLoads === 1, "competing lazy routes did not start once each");
+        assert(
+          slowLoads === 1 && fastLoads === 1,
+          "competing lazy routes did not start once each",
+        );
         fastGate.resolve(() => routeNode("fast route"));
         assert(await fastNavigation, "newer lazy navigation failed");
-        assert(raceHostA.textContent === "fast route" && raceHostB.textContent === "fast route",
-          "newer lazy route did not update all views");
+        assert(
+          raceHostA.textContent === "fast route" &&
+            raceHostB.textContent === "fast route",
+          "newer lazy route did not update all views",
+        );
         slowGate.resolve(() => routeNode("slow route"));
-        assert(await slowNavigation === false, "older lazy navigation replaced a newer route");
-        assert(raceHostA.textContent === "fast route" && raceHostB.textContent === "fast route",
-          "stale lazy completion changed an active view");
+        assert(
+          (await slowNavigation) === false,
+          "older lazy navigation replaced a newer route",
+        );
+        assert(
+          raceHostA.textContent === "fast route" &&
+            raceHostB.textContent === "fast route",
+          "stale lazy completion changed an active view",
+        );
 
         history.pushState(history.state, "", raceRouter.href("/pop"));
         window.dispatchEvent(new PopStateEvent("popstate"));
         await nextBrowserTask();
         assert(popLoads === 1, "lazy popstate route did not start loading");
-        assert(raceRouter.current().path === "/fast", "lazy popstate changed current route before loading");
-        assert(raceHostA.textContent === "fast route", "lazy popstate hid the active route while loading");
+        assert(
+          raceRouter.current().path === "/fast",
+          "lazy popstate changed current route before loading",
+        );
+        assert(
+          raceHostA.textContent === "fast route",
+          "lazy popstate hid the active route while loading",
+        );
         popGate.resolve(() => routeNode("popstate route"));
         await nextBrowserTask();
-        assert(raceRouter.current().path === "/pop", "lazy popstate route did not commit");
-        assert(raceHostA.textContent === "popstate route" && raceHostB.textContent === "popstate route",
-          "lazy popstate did not update all views");
+        assert(
+          raceRouter.current().path === "/pop",
+          "lazy popstate route did not commit",
+        );
+        assert(
+          raceHostA.textContent === "popstate route" &&
+            raceHostB.textContent === "popstate route",
+          "lazy popstate did not update all views",
+        );
 
         const disposedNavigation = raceRouter.navigate("/dispose");
         await nextBrowserTask();
-        assert(disposeLoads === 1, "disposal test lazy route did not start loading");
+        assert(
+          disposeLoads === 1,
+          "disposal test lazy route did not start loading",
+        );
         raceMountA.dispose();
         raceMountB.dispose();
-        assert(raceHostA.childNodes.length === 0 && raceHostB.childNodes.length === 0,
-          "disposing RouterViews did not remove their route DOM");
+        assert(
+          raceHostA.childNodes.length === 0 &&
+            raceHostB.childNodes.length === 0,
+          "disposing RouterViews did not remove their route DOM",
+        );
         disposeGate.resolve(() => routeNode("must not remount"));
-        assert(await disposedNavigation, "navigation failed after both views were disposed");
-        assert(raceHostA.childNodes.length === 0 && raceHostB.childNodes.length === 0,
-          "a pending load rendered into a disposed RouterView");
+        assert(
+          await disposedNavigation,
+          "navigation failed after both views were disposed",
+        );
+        assert(
+          raceHostA.childNodes.length === 0 &&
+            raceHostB.childNodes.length === 0,
+          "a pending load rendered into a disposed RouterView",
+        );
         raceHostA.remove();
         raceHostB.remove();
         history.replaceState(history.state, "", "/");
-        assert(appModule.router.navigate("/"), "failed to restore the primary smoke route");
+        assert(
+          appModule.router.navigate("/"),
+          "failed to restore the primary smoke route",
+        );
 
-        const npmEntry = new URLSearchParams(location.search).get("npmEntry");
         if (npmEntry) {
           mountedApp.dispose();
           const npmRoot = new URL("/npm/", location.href);
-          const npmManifestResponse = await fetch(new URL("manifest.json", npmRoot));
-          assert(npmManifestResponse.ok, "npm fixture manifest was not served from its public base");
+          const npmManifestResponse = await fetch(
+            new URL("manifest.json", npmRoot),
+          );
+          assert(
+            npmManifestResponse.ok,
+            "npm fixture manifest was not served from its public base",
+          );
           const npmManifest = await npmManifestResponse.json();
           for (const file of npmManifest.entrypoints.app.stylesheets) {
             const link = document.createElement("link");
@@ -716,43 +1869,213 @@
             link.href = new URL(file, location.origin);
             await new Promise((resolve, reject) => {
               link.addEventListener("load", resolve, { once: true });
-              link.addEventListener("error", () => reject(new Error(`npm fixture stylesheet failed: ${link.href}`)), { once: true });
+              link.addEventListener(
+                "error",
+                () =>
+                  reject(
+                    new Error(`npm fixture stylesheet failed: ${link.href}`),
+                  ),
+                { once: true },
+              );
               document.head.append(link);
             });
           }
           const npmModule = await import(new URL(npmEntry, location.origin));
           const packageResult = document.querySelector("#package-result");
-          assert(packageResult?.textContent === "browser:nested-cycle",
-            "installed npm package did not render through its browser export and transitive dependency");
-          assert(getComputedStyle(packageResult).backgroundImage.includes("texture."),
-            "npm package stylesheet did not apply its package-relative media URL");
-          const coreStylesheet = npmManifest.stylesheets.find((stylesheet) =>
-            stylesheet.id === "node_modules/@scope/core/core.css");
-          assert(coreStylesheet?.assets.length === 1, "npm package media asset was absent from the manifest");
-          const mediaResponse = await fetch(new URL(coreStylesheet.assets[0].file, location.origin));
-          assert(mediaResponse.ok, "npm package media URL did not resolve from static output");
+          assert(
+            packageResult?.textContent === "browser:nested-cycle",
+            "installed npm package did not render through its browser export and transitive dependency",
+          );
+          assert(
+            getComputedStyle(packageResult).backgroundImage.includes(
+              "/npm/assets/media/",
+            ),
+            "npm package stylesheet did not apply its package-relative media URL",
+          );
+          const coreStylesheet = npmManifest.stylesheets.find(
+            (stylesheet) =>
+              stylesheet.id === "node_modules/@scope/core/core.css",
+          );
+          assert(
+            coreStylesheet?.assets.length === 1,
+            "npm package media asset was absent from the manifest",
+          );
+          const mediaResponse = await fetch(
+            new URL(coreStylesheet.assets[0].file, location.origin),
+          );
+          assert(
+            mediaResponse.ok,
+            "npm package media URL did not resolve from static output",
+          );
 
-          const lazyRecord = npmManifest.modules.find((module) =>
-            module.id === "node_modules/@scope/core/lazy.mjs");
-          assert(lazyRecord, "npm package lazy module was absent from the manifest");
+          const lazyRecord = npmManifest.modules.find(
+            (module) => module.id === "node_modules/@scope/core/lazy.mjs",
+          );
+          assert(
+            lazyRecord,
+            "npm package lazy module was absent from the manifest",
+          );
           const lazyModule = await npmModule.load();
-          assert(lazyModule.lazyValue === "nested", "dynamic npm package import did not execute");
-          const lazyStylesheet = npmManifest.stylesheets.find((stylesheet) =>
-            stylesheet.id === "node_modules/@scope/core/lazy.css");
-          assert(lazyStylesheet, "lazy npm package stylesheet was absent from the manifest");
-          assert([...document.querySelectorAll('link[rel="stylesheet"]')]
-            .some((link) => link.href === new URL(lazyStylesheet.file, location.origin).href),
-          "dynamic npm module stylesheet was not loaded");
-          assert((await fetch(new URL(lazyRecord.file, location.origin))).ok,
-            "dynamic npm module URL did not resolve from static output");
+          assert(
+            lazyModule.lazyValue === "nested",
+            "dynamic npm package import did not execute",
+          );
+          const lazyStylesheet = npmManifest.stylesheets.find(
+            (stylesheet) =>
+              stylesheet.id === "node_modules/@scope/core/lazy.css",
+          );
+          assert(
+            lazyStylesheet,
+            "lazy npm package stylesheet was absent from the manifest",
+          );
+          assert(
+            [...document.querySelectorAll('link[rel="stylesheet"]')].some(
+              (link) =>
+                link.href ===
+                new URL(lazyStylesheet.file, location.origin).href,
+            ),
+            "dynamic npm module stylesheet was not loaded",
+          );
+          assert(
+            (await fetch(new URL(lazyRecord.file, location.origin))).ok,
+            "dynamic npm module URL did not resolve from static output",
+          );
           npmModule.default.dispose();
         }
 
-        result.textContent = "PASS: runtime, router, lazy races, and installed npm ESM/CSS/media delivery";
-        void fetch("/__myrid-smoke-result?value=PASS", { cache: "no-store" }).catch(() => {});
+        assert(frameworkEntry, "framework integration app was not built");
+        const frameworkManifestResponse = await fetch(
+          new URL("/framework/manifest.json", location.origin),
+        );
+        assert(
+          frameworkManifestResponse.ok,
+          "framework integration manifest was not served",
+        );
+        const frameworkManifest = await frameworkManifestResponse.json();
+        for (const packageName of [
+          "runtime",
+          "router",
+          "client",
+          "realtime",
+          "ui",
+        ]) {
+          assert(
+            frameworkManifest.modules.some(
+              (module) => module.id === `@myrid/${packageName}`,
+            ),
+            `framework app omitted the @myrid/${packageName} package graph`,
+          );
+        }
+        assert(
+          frameworkManifest.stylesheets.some(
+            (stylesheet) => stylesheet.id === "@myrid/ui/styles.css",
+          ),
+          "framework app did not compile the UI theme stylesheet",
+        );
+        for (const file of frameworkManifest.entrypoints.app.stylesheets) {
+          const link = document.createElement("link");
+          link.rel = "stylesheet";
+          link.href = new URL(file, location.origin);
+          await new Promise((resolve, reject) => {
+            link.addEventListener("load", resolve, { once: true });
+            link.addEventListener(
+              "error",
+              () =>
+                reject(new Error(`framework stylesheet failed: ${link.href}`)),
+              { once: true },
+            );
+            document.head.append(link);
+          });
+        }
+        const frameworkModule = await import(
+          new URL(frameworkEntry, location.origin)
+        );
+        const frameworkApp = frameworkModule.default;
+        const frameworkNav = document.querySelector(
+          '.myrid-framework-example nav[aria-label="Framework fixtures"]',
+        );
+        assert(frameworkNav, "framework example shell did not mount");
+        const navigateFixture = (label) => {
+          const anchor = [...frameworkNav.querySelectorAll("a")].find(
+            (candidate) => candidate.textContent === label,
+          );
+          assert(anchor, `framework fixture link ${label} was missing`);
+          anchor.click();
+        };
+        navigateFixture("Synchronous");
+        const syncButton = document.querySelector("#sync-increment");
+        syncButton.click();
+        assert(
+          document.querySelector("#sync-count")?.textContent === "Count: 1",
+          "integrated synchronous signal page did not update",
+        );
+        navigateFixture("Progressive async");
+        assert(
+          document.querySelector("#progressive-title") &&
+            document.querySelectorAll(".myrid-skeleton").length === 2,
+          "independent async regions did not render local pending UI immediately",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        assert(
+          document.querySelector("#summary-region")?.textContent ===
+            "12 active projects" &&
+            document.querySelector("#alerts-region") === null,
+          "the first progressive region did not resolve independently",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        assert(
+          document.querySelector("#alerts-region")?.textContent ===
+            "3 unread alerts",
+          "the second progressive region did not resolve",
+        );
+        navigateFixture("Nested route");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert(
+          document.querySelector("[data-workspace-layout] article h3")
+            ?.textContent === "Team core" &&
+            document.querySelector("[data-workspace-layout] article p")
+              ?.textContent === "Loaded record: team-data-core",
+          "nested layout and route data did not render together",
+        );
+        navigateFixture("HTTP form");
+        assert(
+          document.querySelector("#display-name") instanceof HTMLInputElement,
+          "HTTP integration fixture did not render its accessible form field",
+        );
+        navigateFixture("Realtime");
+        assert(
+          document.querySelector("#connect-realtime") instanceof HTMLButtonElement,
+          "realtime integration fixture did not render its connection control",
+        );
+        navigateFixture("Accessible UI");
+        const planOptions = document.querySelectorAll(
+          '[name="plan"][type="radio"]',
+        );
+        planOptions[1].click();
+        assert(
+          planOptions[1].checked,
+          "integrated accessible radio control failed",
+        );
+        const reviewButton = [...document.querySelectorAll("button")].find(
+          (candidate) => candidate.textContent === "Review selection",
+        );
+        reviewButton.click();
+        const alertDialog = document.querySelector('dialog[role="alertdialog"]');
+        assert(alertDialog?.open, "integrated alert dialog did not open");
+        alertDialog.querySelector(".myrid-dialog__close").click();
+        frameworkApp.dispose();
+
+        result.textContent =
+          "PASS: runtime, async UI, all five package graphs, compiler rendering, and installed npm ESM/CSS delivery";
+        void fetch("/__myrid-smoke-result?value=PASS", {
+          cache: "no-store",
+        }).catch(() => {});
       } catch (error) {
         result.textContent = `FAIL: ${String(error)}`;
-        void fetch(`/__myrid-smoke-result?value=${encodeURIComponent(String(error))}`, { cache: "no-store" }).catch(() => {});
+        void fetch(
+          `/__myrid-smoke-result?value=${encodeURIComponent(String(error))}`,
+          { cache: "no-store" },
+        ).catch(() => {});
         console.error(error);
       }
     </script>

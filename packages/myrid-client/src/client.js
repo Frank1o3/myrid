@@ -22,9 +22,7 @@ import { executeRequest } from "./request.js";
  */
 export function createClient(options = {}) {
   const headers =
-    options.headers === undefined
-      ? undefined
-      : new Headers(options.headers);
+    options.headers === undefined ? undefined : new Headers(options.headers);
 
   const defaultHeaders =
     options.defaults?.headers === undefined
@@ -56,12 +54,7 @@ export function createClient(options = {}) {
    * @returns {Promise<import("../types/response.d.ts").ClientResponse<T>>}
    */
   const request = (input, requestOptions = {}) =>
-    executeRequest(
-      input,
-      config,
-      requestOptions,
-      getOwnerSignal(),
-    );
+    executeRequest(input, config, requestOptions, getOwnerSignal());
 
   /**
    * Send a GET request.

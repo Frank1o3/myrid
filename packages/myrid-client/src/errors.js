@@ -9,10 +9,7 @@ export class ClientError extends Error {
    * @param {unknown} [cause]
    */
   constructor(message, cause) {
-    super(
-      message,
-      cause === undefined ? undefined : { cause },
-    );
+    super(message, cause === undefined ? undefined : { cause });
 
     this.name = "ClientError";
   }
@@ -69,14 +66,22 @@ export class RequestAbortedError extends ClientError {
    * @param {unknown} [cause]
    */
   constructor(url, reason, cause) {
-    super(
-      `Request was aborted for ${url}.`,
-      cause ?? reason,
-    );
+    super(`Request was aborted for ${url}.`, cause ?? reason);
 
     this.name = "RequestAbortedError";
     this.url = url;
     this.reason = reason;
+  }
+}
+
+/** A request exceeded its configured timeout. */
+export class RequestTimeoutError extends ClientError {
+  /** @param {string} url @param {number} timeoutMs @param {unknown} [cause] */
+  constructor(url, timeoutMs, cause) {
+    super(`Request timed out after ${timeoutMs} ms for ${url}.`, cause);
+    this.name = "RequestTimeoutError";
+    this.url = url;
+    this.timeoutMs = timeoutMs;
   }
 }
 

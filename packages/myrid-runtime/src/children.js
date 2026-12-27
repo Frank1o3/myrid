@@ -25,6 +25,7 @@ export function isChildContent(value) {
     typeof value === "object" &&
     value !== null &&
     MYRID_CHILD in value &&
-    typeof /** @type {Record<symbol, unknown>} */ (value)[MYRID_CHILD] === "function"
+    typeof (/** @type {Record<symbol, unknown>} */ (value)[MYRID_CHILD]) ===
+      "function"
   );
 }

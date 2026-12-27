@@ -21,7 +21,6 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const RUNTIME_SOURCE: &str = include_str!("../../../packages/myrid-runtime/src/index.js");
 const RUNTIME_PLACEHOLDER: &str = "myrid-internal:runtime";
 
 /// Details about files written by [`build_project`].
@@ -244,7 +243,7 @@ fn compile_project(
                 .get(id)
                 .and_then(|stylesheet| stylesheet.mapping_module.clone())
                 .expect("CSS Module source produces a mapping module")
-        } else if module.is_router_module {
+        } else if module.is_first_party_module {
             let resolved = placeholder_imports(&module.dependencies);
             rewrite_import_specifiers(&module.path, &module.source, &resolved)?
         } else {
@@ -264,15 +263,7 @@ fn compile_project(
         templates.insert(id.clone(), javascript);
     }
     rewrite_lazy_styles(&graph, &css_build, &project.base, &mut templates)?;
-
-    let has_runtime = graph
-        .modules
-        .values()
-        .flat_map(|module| &module.dependencies)
-        .any(|dependency| dependency.target == RUNTIME_MODULE_ID);
-    if has_runtime {
-        templates.insert(RUNTIME_MODULE_ID.to_owned(), RUNTIME_SOURCE.to_owned());
-    }
+    let has_runtime = templates.contains_key(RUNTIME_MODULE_ID);
 
     let hashes = content_hashes(&graph, &templates);
     let mut asset_paths = BTreeMap::new();
@@ -752,6 +743,27 @@ fn module_asset_path(id: &str, hash: &str, graph: &ProjectGraph) -> PathBuf {
     }
     if id == ROUTER_MODULE_ID {
         return PathBuf::from(format!("assets/router.{hash}.js"));
+    }
+    for (package_id, name) in [
+        ("@myrid/client", "client"),
+        ("@myrid/realtime", "realtime"),
+        ("@myrid/ui", "ui"),
+    ] {
+        if id == package_id {
+            return PathBuf::from(format!("assets/{name}.{hash}.js"));
+        }
+    }
+    for (package, prefix) in [
+        ("@myrid/runtime/", "runtime"),
+        ("@myrid/router/", "router"),
+        ("@myrid/client/", "client"),
+        ("@myrid/realtime/", "realtime"),
+        ("@myrid/ui/", "ui"),
+    ] {
+        if let Some(file) = id.strip_prefix(package) {
+            let module = file.strip_suffix(".js").unwrap_or(file).replace('/', "-");
+            return PathBuf::from(format!("assets/{prefix}/{module}.{hash}.js"));
+        }
     }
     if graph
         .entrypoints

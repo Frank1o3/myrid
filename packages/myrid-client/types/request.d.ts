@@ -1,10 +1,6 @@
-import type {
-  QueryParams,
-} from "./query.js";
+import type { QueryParams } from "./query.js";
 
-import type {
-  ResponseFormat,
-} from "./response.js";
+import type { ResponseFormat } from "./response.js";
 
 /** Native HTTP method or another method supported by Fetch. */
 export type HttpMethod = string;
@@ -15,16 +11,13 @@ export type HttpMethod = string;
  * Native BodyInit values are passed to Fetch unchanged. Other object,
  * number, and boolean values are JSON serialized.
  */
-export type RequestBody =
-  | BodyInit
-  | object
-  | number
-  | boolean
-  | null;
+export type RequestBody = BodyInit | object | number | boolean | null;
 
 /** Configuration for a single request. */
-export interface RequestOptions
-  extends Omit<RequestInit, "method" | "headers" | "body" | "signal"> {
+export interface RequestOptions extends Omit<
+  RequestInit,
+  "method" | "headers" | "body" | "signal"
+> {
   /** Request method. Defaults to GET. */
   readonly method?: HttpMethod;
 
@@ -40,6 +33,9 @@ export interface RequestOptions
   /** Caller-provided cancellation signal. */
   readonly signal?: AbortSignal;
 
+  /** Abort the request, including response parsing, after this many milliseconds. */
+  readonly timeoutMs?: number;
+
   /**
    * Response parsing behavior.
    *
@@ -50,9 +46,7 @@ export interface RequestOptions
 }
 
 /** Options accepted by the convenience HTTP methods, except the method. */
-export type ClientRequestOptions =
-  Omit<RequestOptions, "method">;
+export type ClientRequestOptions = Omit<RequestOptions, "method">;
 
 /** Options accepted by GET, POST, PUT, and PATCH, excluding the body. */
-export type RequestOptionsWithoutBody =
-  Omit<RequestOptions, "method" | "body">;
+export type RequestOptionsWithoutBody = Omit<RequestOptions, "method" | "body">;

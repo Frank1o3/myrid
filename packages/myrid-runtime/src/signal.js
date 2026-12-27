@@ -1,9 +1,7 @@
 // @ts-check
 
 import { activeObserver } from "./context.js";
-import { captureError, throwCaptured } from "./errors.js";
-
-/** @typedef {import("./context.js").EffectObserver} EffectObserver */
+import { batch } from "./scheduler.js";
 
 /** @template T @typedef {{get: () => T, set: (value: T) => void, update: (updater: (current: T) => T) => void}} Signal */
 
@@ -16,7 +14,7 @@ import { captureError, throwCaptured } from "./errors.js";
  */
 export function signal(initialValue) {
   let value = initialValue;
-  /** @type {Set<EffectObserver>} */
+  /** @type {Set<import("./context.js").Observer>} */
   const subscribers = new Set();
 
   const get = () => {
@@ -32,12 +30,12 @@ export function signal(initialValue) {
     if (Object.is(value, nextValue)) return;
     value = nextValue;
 
-    /** @type {unknown[]} */
-    const errors = [];
-    for (const subscriber of [...subscribers]) {
-      captureError(() => subscriber.run(), errors);
-    }
-    throwCaptured(errors, "One or more Myrid effects failed during a signal update.");
+    batch(() => {
+      for (const subscriber of [...subscribers]) {
+        if (subscriber.kind === "computed") subscriber.invalidate();
+        else subscriber.schedule();
+      }
+    });
   };
 
   /** @param {(current: T) => T} updater */

@@ -1,6 +1,11 @@
 // @ts-check
 
-import { createOwner, onCleanup } from "@myrid/runtime";
+import {
+  createChildren,
+  createOwner,
+  onCleanup,
+  renderComponent,
+} from "@myrid/runtime";
 
 import { handleDocumentClick } from "./clicks.js";
 import { routerInternals } from "./internals.js";
@@ -37,21 +42,45 @@ export function RouterView(props) {
     let nextOwner;
     try {
       nextOwner = createOwner((scope) => {
-        const component = findComponent(internals, location);
+        const route = routeFor(internals.routes, location);
         let rendered;
-        if (component === undefined) {
-          const notFound = document.createElement("p");
-          notFound.setAttribute("role", "status");
-          notFound.textContent = "Not found";
-          rendered = notFound;
+        if (location.status !== "matched" || route === undefined) {
+          if (internals.notFound !== undefined) {
+            rendered = renderComponent(internals.notFound, location);
+          } else {
+            const notFound = document.createElement("p");
+            notFound.setAttribute("role", "status");
+            notFound.textContent = "Not found";
+            rendered = notFound;
+          }
         } else {
-          rendered = component(location);
+          const component = internals.loaded.get(route.path) ?? route.component;
+          if (component === undefined) {
+            throw new TypeError(`Route '${route.path}' has no loaded component.`);
+          }
+          /** @param {number} index @returns {Node} */
+          const renderAt = (index) => {
+            if (index === route.layouts.length) {
+              return renderComponent(component, location);
+            }
+            const layout = route.layouts[index];
+            const children = createChildren((parent) => {
+              parent.appendChild(renderAt(index + 1));
+            });
+            return renderComponent(layout, { ...location, children });
+          };
+          rendered = renderAt(0);
         }
         if (!(rendered instanceof Node)) {
           throw new TypeError("Myrid route component must return a DOM Node.");
         }
-        if (!(rendered instanceof DocumentFragment) && rendered.parentNode !== null) {
-          throw new TypeError("Myrid route component must return a detached DOM Node.");
+        if (
+          !(rendered instanceof DocumentFragment) &&
+          rendered.parentNode !== null
+        ) {
+          throw new TypeError(
+            "Myrid route component must return a detached DOM Node.",
+          );
         }
         const stagedFragment = document.createDocumentFragment();
         stagedFragment.appendChild(rendered);
@@ -67,7 +96,10 @@ export function RouterView(props) {
     }
     if (routeNode === undefined) {
       nextOwner.dispose();
-      props.router.reportError(new Error("Router route preparation returned no DOM node."), location);
+      props.router.reportError(
+        new Error("Router route preparation returned no DOM node."),
+        location,
+      );
       return false;
     }
     const preparedNode = routeNode;
@@ -101,42 +133,81 @@ export function RouterView(props) {
     internals.syncLocation();
     const controller = new AbortController();
     internals.listenerController = controller;
-    window.addEventListener("popstate", (event) => {
-      internals.handlePopState(event);
-    }, { signal: controller.signal });
-    document.addEventListener("click", (event) => {
-      handleDocumentClick(/** @type {MouseEvent} */ (event), props.router, internals);
-    }, { signal: controller.signal });
+    window.addEventListener(
+      "popstate",
+      (event) => {
+        internals.handlePopState(event);
+      },
+      { signal: controller.signal },
+    );
+    document.addEventListener(
+      "click",
+      (event) => {
+        handleDocumentClick(
+          /** @type {MouseEvent} */ (event),
+          props.router,
+          internals,
+        );
+      },
+      { signal: controller.signal },
+    );
   }
   if (internals.initialization.done) {
     const transition = prepare(props.router.current());
     if (transition !== false) transition.commit();
   } else if (internals.initialization.pending === undefined) {
     const initialLocation = props.router.current();
-    const initialRoute = routeFor(internals.routes, initialLocation);
-    if (initialRoute?.load !== undefined) {
-      const request = ++internals.navigationState.value;
+    if (internals.locationRequiresAsync(initialLocation)) {
+      const { request, controller } = internals.beginAsyncNavigation(
+        initialLocation,
+        initialLocation,
+      );
       /** @type {Promise<void>} */
       let initialLoad;
-      initialLoad = internals.loadRouteComponent(initialRoute).then(() => {
-        if (request !== internals.navigationState.value) return;
-        const prepared = internals.prepareViews(props.router.current());
-        if (prepared !== false) {
-          commitTransitions(prepared.transitions, props.router.reportError, props.router.current());
-          internals.initialization.done = true;
-        }
-      }).catch(/** @param {unknown} error */ (error) => {
-        if (request === internals.navigationState.value) props.router.reportError(error, initialLocation);
-      }).finally(() => {
-        if (internals.initialization.pending === initialLoad) {
-          internals.initialization.pending = undefined;
-        }
-      });
+      initialLoad = internals
+        .resolveLocation(initialLocation, initialLocation, controller.signal)
+        .then((resolved) => {
+          if (request !== internals.navigationState.value || resolved === false)
+            return;
+          const prepared = internals.prepareViews(resolved);
+          if (prepared !== false) {
+            commitTransitions(
+              prepared.transitions,
+              props.router.reportError,
+              resolved,
+            );
+            internals.initialization.done = true;
+          }
+        })
+        .catch(
+          /** @param {unknown} error */ (error) => {
+            if (
+              request === internals.navigationState.value &&
+              !controller.signal.aborted
+            )
+              props.router.reportError(error, initialLocation);
+          },
+        )
+        .finally(() => {
+          internals.finishAsyncNavigation(
+            request,
+            controller,
+            initialLocation,
+            initialLocation,
+          );
+          if (internals.initialization.pending === initialLoad) {
+            internals.initialization.pending = undefined;
+          }
+        });
       internals.initialization.pending = initialLoad;
     } else {
       const prepared = internals.prepareViews(initialLocation);
       if (prepared !== false) {
-        commitTransitions(prepared.transitions, props.router.reportError, initialLocation);
+        commitTransitions(
+          prepared.transitions,
+          props.router.reportError,
+          initialLocation,
+        );
         internals.initialization.done = true;
       }
     }
@@ -153,11 +224,3 @@ export function RouterView(props) {
   return host;
 }
 
-/** @param {RouterInternal} internals @param {RouteLocation} location */
-function findComponent(internals, location) {
-  if (location.status === "matched") {
-    const route = routeFor(internals.routes, location);
-    return route === undefined ? undefined : internals.loaded.get(route.path) ?? route.component;
-  }
-  return internals.notFound;
-}

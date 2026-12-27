@@ -13,14 +13,25 @@ const preloadedResources = new Set();
 export function shouldPreloadModules(mode, environment) {
   if (mode === "eager") return true;
   if (mode === "progressive") return false;
-  const browserNavigator = /** @type {Navigator & {connection?: NetworkInformation}} */ (
-    typeof navigator === "undefined" ? {} : navigator
-  );
+  const browserNavigator =
+    /** @type {Navigator & {connection?: NetworkInformation}} */ (
+      typeof navigator === "undefined" ? {} : navigator
+    );
   const online = environment?.online ?? browserNavigator.onLine;
   const connection = environment?.connection ?? browserNavigator.connection;
-  if (online === false || connection?.saveData === true || connection === undefined) return false;
-  if (connection.effectiveType === "slow-2g" || connection.effectiveType === "2g") return false;
-  if ((connection.rtt ?? 0) > 500 || (connection.downlink ?? 10) < 1.5) return false;
+  if (
+    online === false ||
+    connection?.saveData === true ||
+    connection === undefined
+  )
+    return false;
+  if (
+    connection.effectiveType === "slow-2g" ||
+    connection.effectiveType === "2g"
+  )
+    return false;
+  if ((connection.rtt ?? 0) > 500 || (connection.downlink ?? 10) < 1.5)
+    return false;
   return true;
 }
 
@@ -31,8 +42,17 @@ export function shouldPreloadModules(mode, environment) {
  * @param {DeliveryMode} [mode]
  * @param {{online?: boolean, connection?: NetworkInformation}} [environment]
  */
-export function scheduleModulePreloads(modules, stylesheets, mode = "adaptive", environment) {
-  if (typeof document === "undefined" || !shouldPreloadModules(mode, environment)) return;
+export function scheduleModulePreloads(
+  modules,
+  stylesheets,
+  mode = "adaptive",
+  environment,
+) {
+  if (
+    typeof document === "undefined" ||
+    !shouldPreloadModules(mode, environment)
+  )
+    return;
   const schedule = () => {
     for (const [href, relation] of [
       ...modules.map((href) => [href, "modulepreload"]),
@@ -47,6 +67,7 @@ export function scheduleModulePreloads(modules, stylesheets, mode = "adaptive", 
       document.head.append(link);
     }
   };
-  if (typeof requestIdleCallback === "function") requestIdleCallback(schedule, { timeout: 2000 });
+  if (typeof requestIdleCallback === "function")
+    requestIdleCallback(schedule, { timeout: 2000 });
   else setTimeout(schedule, 0);
 }

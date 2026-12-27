@@ -7,8 +7,8 @@ use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     BindingPattern, Declaration, Expression, ImportDeclaration, ImportDeclarationSpecifier,
     ImportOrExportKind, JSXAttributeItem, JSXAttributeName, JSXAttributeValue, JSXChild,
-    JSXElement, JSXElementName, JSXMemberExpression, JSXMemberExpressionObject, ModuleExportName,
-    Statement,
+    JSXElement, JSXElementName, JSXFragment, JSXMemberExpression, JSXMemberExpressionObject,
+    ModuleExportName, Statement,
 };
 use oxc_ast_visit::Visit;
 use oxc_codegen::Codegen;
@@ -122,6 +122,7 @@ pub(crate) fn compile_tsx_with_imports(
         insert: unique_name("__myridInsert", &mut used_names),
         listen: unique_name("__myridListen", &mut used_names),
         set_prop: unique_name("__myridSetProp", &mut used_names),
+        apply_props: unique_name("__myridApplyProps", &mut used_names),
         create_children: unique_name("__myridCreateChildren", &mut used_names),
         render_component: unique_name("__myridRenderComponent", &mut used_names),
         mount: unique_name("__myridMount", &mut used_names),
@@ -140,6 +141,7 @@ pub(crate) fn compile_tsx_with_imports(
         needs_insert: false,
         needs_listen: false,
         needs_set_prop: false,
+        needs_apply_props: false,
         needs_create_children: false,
         needs_render_component: false,
     };
@@ -245,6 +247,9 @@ pub(crate) fn compile_tsx_with_imports(
     if lowerer.needs_set_prop {
         helper_imports.push(("setProp", lowerer.helpers.set_prop.as_str()));
     }
+    if lowerer.needs_apply_props {
+        helper_imports.push(("applyProps", lowerer.helpers.apply_props.as_str()));
+    }
 
     let mut assembled = String::new();
     if !helper_imports.is_empty() {
@@ -299,6 +304,7 @@ struct RuntimeHelpers {
     insert: String,
     listen: String,
     set_prop: String,
+    apply_props: String,
     create_children: String,
     render_component: String,
     mount: String,
@@ -317,6 +323,7 @@ struct Lowerer<'a> {
     needs_insert: bool,
     needs_listen: bool,
     needs_set_prop: bool,
+    needs_apply_props: bool,
     needs_create_children: bool,
     needs_render_component: bool,
 }
@@ -328,14 +335,44 @@ enum ElementKind<'a> {
 
 impl<'a> Lowerer<'a> {
     fn emit_standalone_element(&mut self, element: &JSXElement<'a>) -> Result<String, MyridError> {
+        self.emit_element_in_context(element, false)
+    }
+
+    fn emit_element_in_context(
+        &mut self,
+        element: &JSXElement<'a>,
+        svg_context: bool,
+    ) -> Result<String, MyridError> {
         match self.classify_element_name(&element.opening_element.name)? {
             ElementKind::Intrinsic(tag) => {
                 let mut body = String::new();
-                let root = self.emit_intrinsic_into(&mut body, tag, element)?;
+                let root = self.emit_intrinsic_into(&mut body, tag, element, svg_context)?;
                 Ok(format!("(() => {{\n{body}return {root};\n}})()"))
             }
-            ElementKind::Component(callee) => self.emit_component(&callee, element),
+            ElementKind::Component(callee) => self.emit_component(&callee, element, svg_context),
         }
+    }
+
+    fn emit_standalone_fragment(
+        &mut self,
+        fragment: &JSXFragment<'a>,
+    ) -> Result<String, MyridError> {
+        self.emit_fragment_in_context(fragment, false)
+    }
+
+    fn emit_fragment_in_context(
+        &mut self,
+        fragment: &JSXFragment<'a>,
+        svg_context: bool,
+    ) -> Result<String, MyridError> {
+        self.needs_document = true;
+        let fragment_var = self.next_name("fragment");
+        let mut body = format!(
+            "const {fragment_var} = {}.createDocumentFragment();\n",
+            self.helpers.document
+        );
+        self.emit_children_into(&mut body, &fragment_var, &fragment.children, svg_context)?;
+        Ok(format!("(() => {{\n{body}return {fragment_var};\n}})()"))
     }
 
     fn emit_intrinsic_into(
@@ -343,14 +380,41 @@ impl<'a> Lowerer<'a> {
         output: &mut String,
         tag: &str,
         element: &JSXElement<'a>,
+        svg_context: bool,
     ) -> Result<String, MyridError> {
         self.needs_document = true;
         let element_var = self.next_name("element");
+        let is_svg = svg_context || tag == "svg";
         output.push_str(&format!(
-            "const {element_var} = {}.createElement({});\n",
+            "const {element_var} = {}.{}({});\n",
             self.helpers.document,
-            js_string(tag)
+            if is_svg {
+                "createElementNS"
+            } else {
+                "createElement"
+            },
+            if is_svg {
+                format!(
+                    "{}, {}",
+                    js_string("http://www.w3.org/2000/svg"),
+                    js_string(tag)
+                )
+            } else {
+                js_string(tag)
+            }
         ));
+        let child_svg_context = is_svg && tag != "foreignObject";
+
+        if element
+            .opening_element
+            .attributes
+            .iter()
+            .any(|item| matches!(item, JSXAttributeItem::SpreadAttribute(_)))
+        {
+            self.emit_spread_attributes(output, &element_var, &element.opening_element.attributes)?;
+            self.emit_children_into(output, &element_var, &element.children, child_svg_context)?;
+            return Ok(element_var);
+        }
 
         let mut seen_attrs = HashSet::new();
         for item in &element.opening_element.attributes {
@@ -480,7 +544,7 @@ impl<'a> Lowerer<'a> {
             }
         }
 
-        self.emit_children_into(output, &element_var, &element.children)?;
+        self.emit_children_into(output, &element_var, &element.children, child_svg_context)?;
         Ok(element_var)
     }
 
@@ -488,17 +552,20 @@ impl<'a> Lowerer<'a> {
         &mut self,
         callee: &str,
         element: &JSXElement<'a>,
+        svg_context: bool,
     ) -> Result<String, MyridError> {
         let mut props = Vec::new();
         let mut seen_props = HashSet::new();
         let mut has_children_attr = false;
 
         for item in &element.opening_element.attributes {
-            let JSXAttributeItem::Attribute(attribute) = item else {
-                return Err(self.error(
-                    item.span().start as usize,
-                    "spread attributes are not supported",
-                ));
+            let attribute = match item {
+                JSXAttributeItem::Attribute(attribute) => attribute,
+                JSXAttributeItem::SpreadAttribute(spread) => {
+                    let spread_code = self.lower_expression(&spread.argument)?;
+                    props.push(format!("...({spread_code})"));
+                    continue;
+                }
             };
             let JSXAttributeName::Identifier(attr_name) = &attribute.name else {
                 return Err(self.error(
@@ -539,10 +606,7 @@ impl<'a> Lowerer<'a> {
                 }
                 Some(JSXAttributeValue::Element(nested)) => self.emit_standalone_element(nested)?,
                 Some(JSXAttributeValue::Fragment(fragment)) => {
-                    return Err(self.error(
-                        fragment.span.start as usize,
-                        "JSX fragments are not supported in this milestone",
-                    ));
+                    self.emit_standalone_fragment(fragment)?
                 }
             };
             props.push(format!("{}: {value_code}", render_prop_key(name)));
@@ -559,7 +623,7 @@ impl<'a> Lowerer<'a> {
         if has_jsx_children {
             let parent_var = self.next_name("parent");
             let mut body = String::new();
-            self.emit_children_into(&mut body, &parent_var, &element.children)?;
+            self.emit_children_into(&mut body, &parent_var, &element.children, svg_context)?;
             self.needs_create_children = true;
             props.push(format!(
                 "children: {}(({parent_var}) => {{\n{body}}})",
@@ -579,11 +643,122 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    fn emit_spread_attributes(
+        &mut self,
+        output: &mut String,
+        element_var: &str,
+        attributes: &[JSXAttributeItem<'a>],
+    ) -> Result<(), MyridError> {
+        let mut props = Vec::with_capacity(attributes.len());
+        let mut seen_attrs = HashSet::new();
+        for item in attributes {
+            match item {
+                JSXAttributeItem::SpreadAttribute(spread) => {
+                    let code = self.lower_expression(&spread.argument)?;
+                    props.push(format!("...({code})"));
+                }
+                JSXAttributeItem::Attribute(attribute) => {
+                    let JSXAttributeName::Identifier(name) = &attribute.name else {
+                        return Err(self.error(
+                            attribute.span.start as usize,
+                            "namespaced attributes are not supported",
+                        ));
+                    };
+                    let raw_name = name.name.as_str();
+                    let normalized = if raw_name == "className" {
+                        "class"
+                    } else {
+                        raw_name
+                    };
+                    if !seen_attrs.insert(normalized.to_owned()) {
+                        return Err(self.error(
+                            attribute.span.start as usize,
+                            format!("duplicate attribute `{raw_name}` is not supported"),
+                        ));
+                    }
+                    if raw_name == "children" {
+                        return Err(self.error(
+                            attribute.span.start as usize,
+                            "intrinsic elements accept JSX children directly instead of a `children` attribute",
+                        ));
+                    }
+                    if is_event_prop_name(raw_name) {
+                        if supported_event_name(raw_name).is_none() {
+                            return Err(self.error(
+                                attribute.span.start as usize,
+                                format!("event `{raw_name}` is not supported"),
+                            ));
+                        }
+                        let Some(JSXAttributeValue::ExpressionContainer(container)) =
+                            &attribute.value
+                        else {
+                            return Err(self.error(
+                                attribute.span.start as usize,
+                                format!("`{raw_name}` must have a JavaScript expression value"),
+                            ));
+                        };
+                        if container
+                            .expression
+                            .as_expression()
+                            .is_some_and(is_literal_non_listener)
+                        {
+                            return Err(self.error(
+                                container.expression.span().start as usize,
+                                format!(
+                                    "`{raw_name}` must receive a function or EventListenerObject"
+                                ),
+                            ));
+                        }
+                    }
+                    let value_code = match &attribute.value {
+                        None => "true".to_owned(),
+                        Some(JSXAttributeValue::StringLiteral(literal)) => {
+                            let decoded = decode_jsx_entities(&literal.value.display().to_string())
+                                .map_err(|()| {
+                                    self.error(
+                                        attribute.span.start as usize,
+                                        "isolated surrogate character references are not supported",
+                                    )
+                                })?;
+                            js_string(&decoded)
+                        }
+                        Some(JSXAttributeValue::ExpressionContainer(container)) => {
+                            let Some(expression) = container.expression.as_expression() else {
+                                return Err(self.error(
+                                    attribute.span.start as usize,
+                                    format!(
+                                        "attribute `{raw_name}` cannot have an empty expression"
+                                    ),
+                                ));
+                            };
+                            format!("({})", self.lower_expression(expression)?)
+                        }
+                        Some(JSXAttributeValue::Element(nested)) => {
+                            self.emit_standalone_element(nested)?
+                        }
+                        Some(JSXAttributeValue::Fragment(fragment)) => {
+                            self.emit_standalone_fragment(fragment)?
+                        }
+                    };
+                    props.push(format!("{}: {value_code}", render_prop_key(normalized)));
+                }
+            }
+        }
+        self.needs_apply_props = true;
+        output.push_str(&format!(
+            "{}({element_var}, () => ({{ {} }}));\n",
+            self.helpers.apply_props,
+            props.join(", ")
+        ));
+        Ok(())
+    }
+
     fn emit_children_into(
         &mut self,
         output: &mut String,
         parent_var: &str,
         children: &[JSXChild<'a>],
+        svg_context: bool,
     ) -> Result<(), MyridError> {
         for child in children {
             match child {
@@ -606,12 +781,13 @@ impl<'a> Lowerer<'a> {
                 JSXChild::Element(child_element) => {
                     match self.classify_element_name(&child_element.opening_element.name)? {
                         ElementKind::Intrinsic(tag) => {
-                            let child_var = self.emit_intrinsic_into(output, tag, child_element)?;
+                            let child_var =
+                                self.emit_intrinsic_into(output, tag, child_element, svg_context)?;
                             output.push_str(&format!("{parent_var}.appendChild({child_var});\n"));
                         }
                         ElementKind::Component(callee) => {
                             let child_var = self.next_name("component");
-                            let code = self.emit_component(&callee, child_element)?;
+                            let code = self.emit_component(&callee, child_element, svg_context)?;
                             output.push_str(&format!(
                                 "const {child_var} = {code};\n{parent_var}.appendChild({child_var});\n"
                             ));
@@ -629,9 +805,10 @@ impl<'a> Lowerer<'a> {
                     }
                 }
                 JSXChild::Fragment(fragment) => {
-                    return Err(self.error(
-                        fragment.span.start as usize,
-                        "JSX fragments are not supported in this milestone",
+                    let fragment_var = self.next_name("fragment");
+                    let rendered = self.emit_fragment_in_context(fragment, svg_context)?;
+                    output.push_str(&format!(
+                        "const {fragment_var} = {rendered};\n{parent_var}.appendChild({fragment_var});\n"
                     ));
                 }
                 JSXChild::Spread(spread) => {
@@ -773,10 +950,14 @@ impl<'a> Visit<'a> for OutermostJsxLowerer<'a, '_> {
         if self.error.is_some() {
             return;
         }
-        self.error = Some(self.lowerer.error(
-            fragment.span.start as usize,
-            "JSX fragments are not supported in this milestone",
-        ));
+        match self.lowerer.emit_standalone_fragment(fragment) {
+            Ok(code) => self.replacements.push((
+                fragment.span.start as usize,
+                fragment.span.end as usize,
+                code,
+            )),
+            Err(error) => self.error = Some(error),
+        }
     }
 }
 
@@ -851,15 +1032,34 @@ fn validate_runtime_import(
         if !matches!(
             imported_name,
             "signal"
+                | "computed"
+                | "batch"
+                | "untrack"
+                | "createReducer"
                 | "effect"
                 | "onCleanup"
                 | "createOwner"
+                | "createContext"
+                | "onMount"
+                | "useContext"
+                | "withContext"
                 | "createChildren"
+                | "Fragment"
+                | "Portal"
+                | "keyed"
                 | "mount"
                 | "renderComponent"
                 | "listen"
                 | "setProp"
+                | "applyProps"
                 | "insert"
+                | "resource"
+                | "ResourceTimeoutError"
+                | "ResourceBoundary"
+                | "ErrorBoundary"
+                | "scheduleModulePreloads"
+                | "shouldPreloadModules"
+                | "loadModuleWithStyles"
         ) {
             return Err(source_error(
                 source_path,
@@ -1107,16 +1307,30 @@ export default function Button(props: ButtonProps) {
 
     #[test]
     fn rejects_invalid_jsx_and_event_constructs_with_locations() {
-        let fragment = compile("export function App() { return <><div /></>; }", true)
-            .expect_err("fragment rejected");
-        assert!(fragment.to_string().contains("JSX fragments"));
+        let fragment = compile(
+            "export function App() { return <><h1>Title</h1><p>Detail</p></>; }",
+            true,
+        )
+        .expect("fragments lower to document fragments");
+        assert!(fragment.contains("createDocumentFragment()"));
+        assert!(fragment.contains("appendChild("));
 
         let spread = compile(
-            "export function Card(props: any) { return <div {...props} />; }",
+            "export function Card(props: any) { return <div {...props} title=\"fixed\" />; }",
             false,
         )
-        .expect_err("spread rejected");
-        assert!(spread.to_string().contains("spread attributes"));
+        .expect("spread attributes lower through reactive applyProps");
+        assert!(spread.contains("applyProps"));
+        assert!(spread.contains("...props"));
+        assert!(spread.contains("title: \"fixed\""));
+
+        let component_spread = compile(
+            "import { Card } from './Card'; export function App(props: any) { return <Card {...props} id=\"main\" />; }",
+            true,
+        )
+        .expect("component spreads preserve property order");
+        assert!(component_spread.contains("...props"));
+        assert!(component_spread.contains("id: \"main\""));
 
         let bad_event = compile(
             "export function Btn() { return <button onClick={123} />; }",
@@ -1172,6 +1386,29 @@ export default function Button(props: ButtonProps) {
                 .to_string()
                 .contains("not an exported Myrid runtime API")
         );
+    }
+
+    #[test]
+    fn creates_svg_descendants_in_the_svg_namespace_and_exits_at_foreign_object() {
+        let output = compile(
+            "export function Icon() { return <svg viewBox=\"0 0 16 16\"><g><path d=\"M0 0\" /></g><foreignObject><div className=\"html\" /></foreignObject></svg>; }",
+            false,
+        )
+        .expect("compile SVG and foreignObject descendants");
+        assert!(output.contains("createElementNS(\"http://www.w3.org/2000/svg\", \"svg\")"));
+        assert!(output.contains("createElementNS(\"http://www.w3.org/2000/svg\", \"path\")"));
+        assert!(output.contains("createElement(\"div\")"));
+    }
+
+    #[test]
+    fn accepts_the_public_runtime_async_and_reactive_exports() {
+        let output = compile(
+            "import { ResourceBoundary, resource, computed, batch, keyed } from '@myrid/runtime'; export function App() { const value = resource(() => 1, async () => 2); const derived = computed(() => value.data()); batch(() => {}); keyed(document.body, () => [], (item) => item, () => document.createElement('p')); return <ResourceBoundary resource={value} render={() => String(derived.get())} />; }",
+            false,
+        )
+        .expect("public runtime APIs are accepted by TSX compilation");
+        assert!(output.contains("ResourceBoundary"));
+        assert!(output.contains("from \"./runtime.js\""));
     }
 
     #[test]

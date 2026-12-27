@@ -78,64 +78,48 @@ which builds on runtime owner scopes.
 
 The initial rendering strategy is fine-grained reactivity and targeted DOM operations, not mandatory virtual-DOM tree reconciliation. Static DOM should be created efficiently and reused. Dynamic expressions should update only the affected nodes where practical.
 
-### Implemented runtime slice
+### Implemented runtime and package contracts
 
-`packages/myrid-runtime` is an independent ESM package exporting `signal`, `effect`, `onCleanup`,
-`createOwner`, `createChildren`, `mount`, `renderComponent`, `listen`, `setProp`, and `insert`. A
-signal exposes `get`, `set`, and `update`. Effects run synchronously, track reads made during their
-current run, refresh dependencies on rerun, and return a disposer. Owner scopes own effects, nested
-scopes, cleanup callbacks, and event listeners. Effects and scopes created inside an effect are
-owned by that effect; work created in an owner callback, `run`, or component invocation is owned
-by that scope.
+`packages/myrid-runtime` provides signals, lazy computed values, nested batching, untracked reads,
+owned effects with synchronous/microtask/layout/post scheduling, owner scopes, contexts, component
+mounting, lazy child insertion, fragments, keyed DOM reconciliation, portals, refs, resources, and
+local error boundaries. Owners dispose listeners, child scopes, effects, and cleanups in a
+deterministic order. Keyed lists retain item owners and DOM nodes across reordering and clean up
+removed items. `resource` exposes pending/success/error/cancelled states, stale-data refresh,
+timeouts, retries, cancellation, and stale-result protection. It does not suspend unrelated page
+regions; callers compose each resource with their own placeholder or error UI.
 
-Disposal aborts owned event listeners first, recursively disposes children in reverse creation
-order, then runs cleanup callbacks in reverse registration order. Cleanup failures are collected
-while remaining callbacks still run. Disposing an owner, effect, or mounted handle is idempotent,
-and disposed effects no longer run.
+The runtime remains fine-grained: updates target dependent effects or nodes. `Fragment` returns a
+`DocumentFragment`; compiler-lowered fragments also produce a DOM fragment. `Portal` uses an owned
+`display: contents` host in the destination. `setProp` handles common boolean and form properties,
+styles, namespaced attributes, and refs. The supported TSX subset still does not include spread
+attributes, and SVG namespace lowering is not complete. Component functions and JSX expressions
+remain synchronous; async work is represented by resources rather than awaited by the whole tree.
 
-`mount(Component, target, props)` creates an independent root owner scope, runs `Component(props)`,
-validates that it returns a DOM `Node`, replaces `target`'s children, and registers root removal on
-cleanup. Mounting again on the same target disposes the prior Myrid mount first. Disposing one
-mounted handle does not affect unrelated mounts.
+`@myrid/router` uses the native History API and URL primitives. It supports static and dynamic
+segments, nested layouts, query/hash snapshots, not-found views, links, programmatic navigation,
+lazy route modules, route guards and data loaders, pending navigation notifications, and cancellation
+of obsolete work. The existing route view stays visible while guards, data, modules, and their
+styles load. Route results are staged in a new owner before navigation commits.
 
-`renderComponent(Component, props)` runs a nested component inside a fresh child `createOwner`
-scope attached to the active owner (with `activeObserver = null` so reads during component setup do
-not subscribe a parent effect). If setup throws or returns a non-`Node`, `createOwner` disposes all
-partial work created before the error and propagates the error.
+`@myrid/client` wraps native `fetch` with methods, URL/query construction, headers, JSON/text/binary
+and empty response handling, typed error categories, cancellation, owner integration, and request
+timeouts. It supports file uploads through native `FormData`; it does not yet provide middleware,
+download progress, or a query cache.
 
-Default JSX children passed to a component are wrapped in an opaque `ChildContent` object via
-`createChildren((parent) => ...)`, branded with a module-private `Symbol` so plain callback
-functions in child position are never invoked as renderers. Child content is lazy: it executes only
-when inserted via `insert`, inside a child owner scope attached to the receiving slot's effect,
-building into a `DocumentFragment` before moving nodes into the DOM so failures cannot leave partial
-DOM behind.
+`@myrid/realtime` wraps native WebSocket and EventSource transports with reactive state, message and
+named-event handling, owner cleanup, bounded reconnect policies, and application heartbeats.
+`@myrid/ui` provides actions, common inputs, form associations, async feedback, navigation, menus,
+overlays, tables, and theme tokens using semantic native elements. Keyboard and focus behavior has
+browser coverage for representative controls; the entire catalog still needs a broader accessibility
+audit. See [`FRAMEWORK_COMPLETENESS.md`](FRAMEWORK_COMPLETENESS.md) for tested scope and gaps.
 
-`insert(parent, getter)` maintains one persistent empty `Text` marker node: primitive values mutate
-`marker.data` directly in place, `null`/`undefined`/booleans clear text, and `ChildContent`, DOM
-`Node`, or nested array values (matching `MyridChildren`) mount before `marker` and are
-disposed/removed before reruns and on unmount.
-`setProp(element, name, value)` updates dynamic attributes and live properties (`value`, `checked`,
-`disabled`, `hidden`, `required`, `multiple`, `selected`, `readOnly`) directly via `effect`.
-`listen(target, type, listener, options)` attaches an owner-scoped (or effect-scoped via a local
-`AbortController`) event listener once per mount and ignores nullish optional handlers.
-
-Signals passed as component props are not automatically unwrapped: passing the signal object lets
-the receiver subscribe explicitly through `props.foo.get()`. Named slots, fragments, multi-root
-components, and keyed list reconciliation remain future work.
-
-The compiler resolves `@myrid/runtime` to a separate first-party runtime module. Project-local
-static imports and re-exports are resolved within the configured project root and emitted as native
-ES module references. Every reachable source module is emitted once, so shared dependencies are not
-copied into each entry. All JSX-bearing `.tsx` modules are lowered to direct DOM/component calls and
-automatically gain a compiler-generated `@myrid/runtime` dependency edge. Only the primary `app`
-entry exports `mountApp(target)` and auto-mounts on `#app`; reusable component modules never
-auto-mount when imported.
-
-`packages/myrid-router` provides `@myrid/router`, which the compiler resolves as a second explicit
-first-party package. A router import produces one graph node and one hashed `assets/router.*.js`
-asset per build, with a normal dependency on the runtime asset. The package uses native History API
-and URL primitives, keeps `RouterView`'s host mounted, and gives the active route subtree an
-independent runtime owner. Routes may use literal native dynamic imports through loader functions.
+The compiler resolves `@myrid/runtime`, `@myrid/router`, `@myrid/client`, `@myrid/realtime`, and
+`@myrid/ui` as explicit first-party ESM package graphs. It embeds package source at compiler build
+time, emits only reachable modules under hashed assets, rewrites package-internal imports, and
+routes `@myrid/ui/styles.css` through the CSS pipeline. All JSX-bearing `.tsx` modules receive a
+compiler-generated runtime dependency. Only the primary `app` entry exports `mountApp(target)` and
+auto-mounts on `#app`; reusable component modules never auto-mount when imported.
 
 The compiler also resolves a constrained set of installed browser ESM packages from ancestor
 `node_modules` directories. It supports bare specifiers, exact package subpaths, exact `exports`
@@ -193,15 +177,15 @@ semantics.
 Schema version 4 extends version 3 with direct stylesheet relationships while retaining the
 delivery settings and dynamic dependency relationships:
 
-| Field | Contents |
-| --- | --- |
-| `schema_version` | Integer schema version, currently `4`. |
-| `entrypoints` | Name to `{ module, file, stylesheets }` mapping. The `app` entry and its ordered static root CSS files are referenced from `index.html`. |
-| `modules` | Project TypeScript, supported npm ESM, and CSS mapping module IDs, output file, final-byte SHA-256, static `dependencies`, `dynamic_dependencies`, ordered direct stylesheet source IDs, re-exports, entry names, and a `shared` flag. |
-| `stylesheets` | Source ID, hashed CSS file and SHA-256, module flag/mapping ID, CSS `@import` IDs, copied `url()` assets, and configured entries that load each stylesheet statically. |
-| `runtime` | `{ file, sha256 }` for the independent first-party runtime, or `null`. |
-| `base`, `delivery` | Normalized public asset base and selected global delivery mode. |
-| `analysis` | `unused_modules`, `duplicate_dependencies`, and `circular_dependencies`. |
+| Field              | Contents                                                                                                                                                                                                                               |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schema_version`   | Integer schema version, currently `4`.                                                                                                                                                                                                 |
+| `entrypoints`      | Name to `{ module, file, stylesheets }` mapping. The `app` entry and its ordered static root CSS files are referenced from `index.html`.                                                                                               |
+| `modules`          | Project TypeScript, supported npm ESM, and CSS mapping module IDs, output file, final-byte SHA-256, static `dependencies`, `dynamic_dependencies`, ordered direct stylesheet source IDs, re-exports, entry names, and a `shared` flag. |
+| `stylesheets`      | Source ID, hashed CSS file and SHA-256, module flag/mapping ID, CSS `@import` IDs, copied `url()` assets, and configured entries that load each stylesheet statically.                                                                 |
+| `runtime`          | `{ file, sha256 }` for the independent first-party runtime, or `null`.                                                                                                                                                                 |
+| `base`, `delivery` | Normalized public asset base and selected global delivery mode.                                                                                                                                                                        |
+| `analysis`         | `unused_modules`, `duplicate_dependencies`, and `circular_dependencies`.                                                                                                                                                               |
 
 Source IDs are normalized paths relative to the project root. The runtime and router dependencies
 use the IDs `@myrid/runtime` and `@myrid/router`. The build leaves unrelated files in the output directory, including old assets
@@ -296,23 +280,18 @@ owner. The application shell and its shared state stay mounted.
 Route errors go to the configured `onError` callback. Failed setup cleans staged ownership and
 preserves the old view; a failed back/forward render restores the old URL. Unknown routes render
 the configured not-found component or an accessible default message. Lazy route loaders keep the
-current view visible until a candidate module loads and renders, and newer navigations supersede
-older pending work. Multiple views share router-level navigation listeners and disposal of a view
-does not commit its pending route. Nested layouts and route guards remain unsupported. See
+current view visible until a candidate module loads, and newer navigations supersede older pending
+work. Nested layouts, route guards, and route data loaders remain unsupported. See
 [`ROUTING.md`](ROUTING.md) for the browser API and edge behavior.
 
 ## 8. Browser communication
 
-Provide first-party, typed abstractions over native browser APIs:
-
-- HTTP requests: `fetch`.
-- Bidirectional realtime: `WebSocket`.
-- Server-sent events: `EventSource`.
-- Upload/download streaming: Fetch request/response streams and native readable streams.
-
-The communication layer should eventually support typed request/response contracts, cancellation, timeouts, consistent errors, authentication hooks, upload/download progress where browser APIs permit it, retries only when safe, and explicit WebSocket reconnection policies.
-
-Do not add Axios by default. Avoid building a custom HTTP protocol or reimplementing the browser networking stack.
+The five package responsibilities are explicit: `@myrid/client` owns HTTP transport,
+`@myrid/realtime` owns WebSocket and EventSource transport, and the runtime owns reactive state and
+lifecycle. Current client and realtime behavior is summarized in the implemented package contracts
+above and detailed in [`FRAMEWORK_COMPLETENESS.md`](FRAMEWORK_COMPLETENESS.md). The packages use
+native browser APIs and have no third-party runtime dependencies. Streaming download progress,
+middleware, and broad retry/authentication policies remain future work.
 
 ## 9. Backend and FastAPI integration
 

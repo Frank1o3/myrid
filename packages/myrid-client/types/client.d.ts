@@ -5,9 +5,7 @@ import type {
   RequestOptionsWithoutBody,
 } from "./request.js";
 
-import type {
-  ClientResponse,
-} from "./response.js";
+import type { ClientResponse } from "./response.js";
 
 /** Accepted request URL input. */
 export type RequestInput = string | URL;
@@ -82,6 +80,4 @@ export interface Client {
 }
 
 /** Create a configured browser HTTP client. */
-export declare function createClient(
-  options?: ClientOptions,
-): Client;
+export declare function createClient(options?: ClientOptions): Client;

@@ -7,14 +7,18 @@ const stylesheetLoads = new Map();
 export function loadModuleWithStyles(stylesheets, loadModule) {
   const stylePromise = Promise.all(stylesheets.map(loadStylesheet));
   const modulePromise = loadModule();
-  return Promise.all([stylePromise, modulePromise]).then(([, module]) => module);
+  return Promise.all([stylePromise, modulePromise]).then(
+    ([, module]) => module,
+  );
 }
 
 /** @param {string} href @returns {Promise<void>} */
 function loadStylesheet(href) {
-  const existing = /** @type {HTMLLinkElement[]} */ ([...document.querySelectorAll('link[rel="stylesheet"]')])
-    .find((link) => link.href === new URL(href, document.baseURI).href);
-  if (existing?.sheet !== null && existing?.sheet !== undefined) return Promise.resolve();
+  const existing = /** @type {HTMLLinkElement[]} */ ([
+    ...document.querySelectorAll('link[rel="stylesheet"]'),
+  ]).find((link) => link.href === new URL(href, document.baseURI).href);
+  if (existing?.sheet !== null && existing?.sheet !== undefined)
+    return Promise.resolve();
   const cached = stylesheetLoads.get(href);
   if (cached !== undefined) return cached;
   const link = existing ?? document.createElement("link");
@@ -26,7 +30,11 @@ function loadStylesheet(href) {
   /** @type {Promise<void>} */
   const load = new Promise((resolve, reject) => {
     link.addEventListener("load", () => resolve(), { once: true });
-    link.addEventListener("error", () => reject(new Error(`Myrid could not load stylesheet '${href}'.`)), { once: true });
+    link.addEventListener(
+      "error",
+      () => reject(new Error(`Myrid could not load stylesheet '${href}'.`)),
+      { once: true },
+    );
   });
   /** @type {Promise<void>} */
   let tracked;

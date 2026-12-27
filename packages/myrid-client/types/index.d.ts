@@ -5,14 +5,11 @@ export {
   HttpError,
   NetworkError,
   RequestAbortedError,
+  RequestTimeoutError,
   ResponseParseError,
 } from "./errors.js";
 
-export type {
-  Client,
-  ClientOptions,
-  RequestInput,
-} from "./client.js";
+export type { Client, ClientOptions, RequestInput } from "./client.js";
 
 export type {
   ClientRequestOptions,
@@ -22,13 +19,11 @@ export type {
   RequestOptionsWithoutBody,
 } from "./request.js";
 
-export type {
-  ClientResponse,
-  ResponseFormat,
-} from "./response.js";
+export type { ClientResponse, ResponseFormat } from "./response.js";
 
 export type {
   QueryParams,
+  QueryObject,
   QueryScalar,
   QueryValue,
 } from "./query.js";

@@ -1,12 +1,6 @@
 /** Supported response parsing strategies. */
 export type ResponseFormat =
-  | "auto"
-  | "json"
-  | "text"
-  | "blob"
-  | "arrayBuffer"
-  | "formData"
-  | "response";
+  "auto" | "json" | "text" | "blob" | "arrayBuffer" | "formData" | "response";
 
 /**
  * Parsed response data plus useful native response metadata.

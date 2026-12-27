@@ -1,0 +1,24 @@
+{
+  "name": "@myrid/realtime",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "exports": {
+    ".": {
+      "types": "./types/index.d.ts",
+      "import": "./src/index.js"
+    }
+  },
+  "files": [
+    "src/*.js",
+    "types/*.d.ts"
+  ],
+  "dependencies": {
+    "@myrid/runtime": "0.1.1"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "typecheck": "tsc --project tsconfig.json"
+  }
+}

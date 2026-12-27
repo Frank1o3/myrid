@@ -9,6 +9,31 @@ export function captureError(callback, errors) {
   }
 }
 
+/**
+ * Route an error to the nearest owner boundary. A boundary that throws hands
+ * its replacement error to the next parent boundary.
+ *
+ * @param {import("./context.js").OwnerNode | null} owner
+ * @param {unknown} error
+ * @returns {{handled: boolean, error: unknown}}
+ */
+export function routeError(owner, error) {
+  let current = owner;
+  let routedError = error;
+  while (current !== null) {
+    if (current.kind === "owner" && current.errorHandler !== undefined) {
+      try {
+        current.errorHandler(routedError);
+        return { handled: true, error: routedError };
+      } catch (boundaryError) {
+        routedError = boundaryError;
+      }
+    }
+    current = current.owner;
+  }
+  return { handled: false, error: routedError };
+}
+
 /** @param {unknown[]} errors @param {string} message */
 export function throwCaptured(errors, message) {
   if (errors.length === 1) throw errors[0];

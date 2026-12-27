@@ -14,6 +14,9 @@
     "src/*.js",
     "types/*.d.ts"
   ],
+  "dependencies": {
+    "@myrid/runtime": "0.1.1"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "typecheck": "tsc --project tsconfig.json"

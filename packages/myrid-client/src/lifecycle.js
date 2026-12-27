@@ -32,10 +32,7 @@ export function captureOwnerSignal(enabled = true) {
       controller?.abort();
     });
   } catch (error) {
-    if (
-      error instanceof Error &&
-      error.message === NO_ACTIVE_OWNER_MESSAGE
-    ) {
+    if (error instanceof Error && error.message === NO_ACTIVE_OWNER_MESSAGE) {
       return () => undefined;
     }
 
@@ -72,10 +69,7 @@ export function combineSignals(signals) {
   const uniqueSignals = [];
 
   for (const signal of signals) {
-    if (
-      signal !== undefined &&
-      !uniqueSignals.includes(signal)
-    ) {
+    if (signal !== undefined && !uniqueSignals.includes(signal)) {
       uniqueSignals.push(signal);
     }
   }
@@ -109,10 +103,7 @@ export function combineSignals(signals) {
     cleaned = true;
 
     for (const subscription of subscriptions) {
-      subscription.signal.removeEventListener(
-        "abort",
-        subscription.listener,
-      );
+      subscription.signal.removeEventListener("abort", subscription.listener);
     }
 
     subscriptions.length = 0;

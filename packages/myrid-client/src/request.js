@@ -4,6 +4,7 @@ import {
   HttpError,
   NetworkError,
   RequestAbortedError,
+  RequestTimeoutError,
   ResponseParseError,
 } from "./errors.js";
 
@@ -52,6 +53,7 @@ export async function executeRequest(
     body: defaultBody,
     signal: defaultSignal,
     responseType: defaultResponseType,
+    timeoutMs: defaultTimeoutMs,
     credentials: defaultCredentials,
     ...defaultFetchOptions
   } = defaults;
@@ -63,18 +65,17 @@ export async function executeRequest(
     body: requestBody,
     signal: requestSignal,
     responseType: requestResponseType,
+    timeoutMs: requestTimeoutMs,
     credentials: requestCredentials,
     ...requestFetchOptions
   } = options;
 
   const method = (requestMethod ?? defaultMethod ?? "GET").toUpperCase();
 
-  if (
-    method.length === 0 ||
-    method.trim() !== method ||
-    /\s/.test(method)
-  ) {
-    throw new TypeError("The request method must be a valid non-empty method string.");
+  if (method.length === 0 || method.trim() !== method || /\s/.test(method)) {
+    throw new TypeError(
+      "The request method must be a valid non-empty method string.",
+    );
   }
 
   const body = Object.prototype.hasOwnProperty.call(options, "body")
@@ -89,30 +90,38 @@ export async function executeRequest(
     throw new TypeError(`${method} requests cannot have a request body.`);
   }
 
-  const headers = mergeHeaders(
-    client.headers,
-    defaultHeaders,
-    requestHeaders,
-  );
+  const headers = mergeHeaders(client.headers, defaultHeaders, requestHeaders);
 
   const serializedBody = serializeBody(body, headers);
 
-  const url = buildRequestURL(
-    input,
-    client.baseURL,
-    [defaultQuery, requestQuery],
-  );
+  const url = buildRequestURL(input, client.baseURL, [
+    defaultQuery,
+    requestQuery,
+  ]);
 
-  const responseType =
-    requestResponseType ?? defaultResponseType ?? "auto";
+  const responseType = requestResponseType ?? defaultResponseType ?? "auto";
 
   assertResponseFormat(responseType);
 
+  const timeoutMs = requestTimeoutMs ?? defaultTimeoutMs;
+  if (
+    timeoutMs !== undefined &&
+    (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+  ) {
+    throw new RangeError("Request timeoutMs must be a positive finite number.");
+  }
+  const timeoutController =
+    timeoutMs === undefined ? undefined : new AbortController();
   const combined = combineSignals([
     ownerSignal,
     defaultSignal,
     requestSignal,
+    timeoutController?.signal,
   ]);
+  const timeoutId =
+    timeoutMs === undefined
+      ? undefined
+      : setTimeout(() => timeoutController?.abort(), timeoutMs);
 
   try {
     const fetchOptions = /** @type {RequestInit} */ ({
@@ -123,9 +132,7 @@ export async function executeRequest(
       body: serializedBody,
       signal: combined.signal,
       credentials:
-        requestCredentials ??
-        defaultCredentials ??
-        client.credentials,
+        requestCredentials ?? defaultCredentials ?? client.credentials,
     });
 
     /** @type {Response} */
@@ -138,6 +145,13 @@ export async function executeRequest(
 
       response = await globalThis.fetch(url, fetchOptions);
     } catch (cause) {
+      if (timeoutController?.signal.aborted) {
+        throw new RequestTimeoutError(
+          url,
+          /** @type {number} */ (timeoutMs),
+          cause,
+        );
+      }
       if (isAborted(combined.signal, cause)) {
         throw new RequestAbortedError(
           url,
@@ -154,6 +168,13 @@ export async function executeRequest(
     try {
       parsed = await readResponse(response, responseType);
     } catch (cause) {
+      if (timeoutController?.signal.aborted) {
+        throw new RequestTimeoutError(
+          url,
+          /** @type {number} */ (timeoutMs),
+          cause,
+        );
+      }
       if (isAborted(combined.signal, cause)) {
         throw new RequestAbortedError(
           url,
@@ -166,10 +187,10 @@ export async function executeRequest(
     }
 
     if (combined.signal?.aborted) {
-      throw new RequestAbortedError(
-        url,
-        combined.signal.reason,
-      );
+      if (timeoutController?.signal.aborted) {
+        throw new RequestTimeoutError(url, /** @type {number} */ (timeoutMs));
+      }
+      throw new RequestAbortedError(url, combined.signal.reason);
     }
 
     const result = createClientResponse(response, parsed.data);
@@ -179,17 +200,14 @@ export async function executeRequest(
     }
 
     if (parsed.parseError !== undefined) {
-      throw new ResponseParseError(
-        response,
-        parsed.data,
-        parsed.parseError,
-      );
+      throw new ResponseParseError(response, parsed.data, parsed.parseError);
     }
 
     return /** @type {import("../types/response.d.ts").ClientResponse<T>} */ (
       result
     );
   } finally {
+    if (timeoutId !== undefined) clearTimeout(timeoutId);
     combined.cleanup();
   }
 }

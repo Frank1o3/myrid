@@ -14,20 +14,14 @@
  * @returns {string}
  */
 export function buildRequestURL(input, baseURL, queries) {
-  const inputValue = input instanceof URL
-    ? input.href
-    : input;
+  const inputValue = input instanceof URL ? input.href : input;
 
-  if (
-    typeof inputValue !== "string" ||
-    inputValue.length === 0
-  ) {
+  if (typeof inputValue !== "string" || inputValue.length === 0) {
     throw new TypeError("A request URL must be a non-empty string or URL.");
   }
 
   const isAbsolute =
-    /^[a-z][a-z\d+.-]*:/i.test(inputValue) ||
-    inputValue.startsWith("//");
+    /^[a-z][a-z\d+.-]*:/i.test(inputValue) || inputValue.startsWith("//");
 
   /** @type {URL} */
   let url;
@@ -73,17 +67,11 @@ export function buildRequestURL(input, baseURL, queries) {
  * @returns {string}
  */
 function getBaseHref() {
-  if (
-    typeof document !== "undefined" &&
-    document.baseURI
-  ) {
+  if (typeof document !== "undefined" && document.baseURI) {
     return document.baseURI;
   }
 
-  if (
-    typeof location !== "undefined" &&
-    location.href
-  ) {
+  if (typeof location !== "undefined" && location.href) {
     return location.href;
   }
 
@@ -93,7 +81,8 @@ function getBaseHref() {
 /**
  * Append one query parameter source.
  *
- * Arrays are serialized as repeated parameter names.
+ * Scalar arrays use repeated parameter names. Nested objects use bracketed
+ * paths (`filter[owner][name]`); arrays of objects use numeric bracket keys.
  *
  * @param {URLSearchParams} searchParams
  * @param {QueryParams} query
@@ -107,15 +96,8 @@ function appendQuery(searchParams, query) {
     return;
   }
 
-  for (const [key, value] of Object.entries(query)) {
-    if (Array.isArray(value)) {
-      for (const entry of value) {
-        appendQueryValue(searchParams, key, entry);
-      }
-    } else {
-      appendQueryValue(searchParams, key, value);
-    }
-  }
+  for (const [key, value] of Object.entries(query))
+    appendQueryValue(searchParams, key, value, new Set());
 }
 
 /**
@@ -126,9 +108,39 @@ function appendQuery(searchParams, query) {
  * @param {URLSearchParams} searchParams
  * @param {string} key
  * @param {unknown} value
+ * @param {Set<object>} ancestors
  */
-function appendQueryValue(searchParams, key, value) {
+function appendQueryValue(searchParams, key, value, ancestors) {
   if (value === null || value === undefined) {
+    return;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => {
+      if (entry !== null && typeof entry === "object") {
+        appendQueryValue(searchParams, `${key}[${index}]`, entry, ancestors);
+      } else {
+        appendQueryValue(searchParams, key, entry, ancestors);
+      }
+    });
+    return;
+  }
+
+  if (typeof value === "object") {
+    if (ancestors.has(value))
+      throw new TypeError(
+        `Query parameter '${key}' contains a circular object.`,
+      );
+    ancestors.add(value);
+    for (const [childKey, childValue] of Object.entries(value)) {
+      appendQueryValue(
+        searchParams,
+        `${key}[${childKey}]`,
+        childValue,
+        ancestors,
+      );
+    }
+    ancestors.delete(value);
     return;
   }
 
@@ -138,9 +150,11 @@ function appendQueryValue(searchParams, key, value) {
     typeof value !== "boolean"
   ) {
     throw new TypeError(
-      `Query parameter '${key}' must be a string, number, boolean, or array of those values.`,
+      `Query parameter '${key}' must contain only strings, finite numbers, booleans, arrays, objects, or nullish values.`,
     );
   }
-
+  if (typeof value === "number" && !Number.isFinite(value)) {
+    throw new TypeError(`Query parameter '${key}' must use a finite number.`);
+  }
   searchParams.append(key, String(value));
 }

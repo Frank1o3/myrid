@@ -7,15 +7,25 @@
   "scripts": {
     "test:runtime": "npm --workspace @myrid/runtime run test",
     "test:router": "npm --workspace @myrid/router run test",
+    "test:client": "npm --workspace @myrid/client run test",
+    "test:realtime": "npm --workspace @myrid/realtime run test",
+    "test:ui": "npm --workspace @myrid/ui run test",
+    "test:packages": "npm run test:runtime && npm run test:router && npm run test:client && npm run test:realtime && npm run test:ui",
     "test:browser": "python3 scripts/run-browser-smoke.py",
     "test:browser:npm-app": "python3 scripts/run-npm-app-browser-smoke.py",
     "test:file-sizes": "node --test scripts/check-file-sizes.test.mjs",
     "check:file-sizes": "node scripts/check-file-sizes.mjs",
     "typecheck:runtime": "npm --workspace @myrid/runtime run typecheck",
     "typecheck:router": "npm --workspace @myrid/router run typecheck",
-    "typecheck:example": "tsc --noEmit --strict --jsx preserve --module ESNext --moduleResolution bundler --target ES2022 examples/hello/src/css-modules.d.ts examples/hello/src/myrid-jsx.d.ts examples/hello/src/main.tsx examples/hello/src/pages/Dashboard.tsx examples/hello/src/components/Button.tsx examples/hello/src/components/Card.tsx examples/hello/src/components/CounterReadout.tsx"
+    "typecheck:client": "npm --workspace @myrid/client run typecheck",
+    "typecheck:realtime": "npm --workspace @myrid/realtime run typecheck",
+    "typecheck:ui": "npm --workspace @myrid/ui run typecheck",
+    "typecheck:packages": "npm run typecheck:runtime && npm run typecheck:router && npm run typecheck:client && npm run typecheck:realtime && npm run typecheck:ui",
+    "typecheck:example": "tsc --noEmit --strict --jsx preserve --module ESNext --moduleResolution bundler --target ES2022 examples/hello/src/css-modules.d.ts examples/hello/src/myrid-jsx.d.ts examples/hello/src/main.tsx examples/hello/src/pages/Dashboard.tsx examples/hello/src/components/Button.tsx examples/hello/src/components/Card.tsx examples/hello/src/components/CounterReadout.tsx",
+    "typecheck:framework": "tsc --project examples/framework/tsconfig.json"
   },
   "devDependencies": {
+    "prettier": "^3.10.3",
     "typescript": "7.1.2"
   }
 }

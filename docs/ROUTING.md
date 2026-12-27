@@ -49,10 +49,11 @@ router can stage it before changing history or the active view.
 
 ## Matching rules
 
-- Definitions use absolute root-relative paths. `/` is the root. A segment beginning with `:` is a
-  named parameter, such as `/users/:id`; names must be unique within one path.
-- Matching is case-sensitive and requires the same number of path segments. There are no optional,
-  wildcard, or nested route patterns in this milestone.
+- Top-level definitions use absolute root-relative paths. Child paths are relative to their parent;
+  an empty child path matches the parent path. A segment beginning with `:` is a named parameter,
+  such as `/users/:id`; names must be unique within one path.
+- Matching is case-sensitive and requires the same number of path segments. Optional and wildcard
+  patterns are not supported.
 - A route with more literal segments wins over a less-specific dynamic route. For example,
   `/users/new` wins over `/users/:id`.
 - Two equal-precedence patterns that can match the same path are rejected when the router is
@@ -69,7 +70,38 @@ router can stage it before changing history or the active view.
 
 `RouteLocation` exposes `status`, normalized `path`, decoded `params`, a `URLSearchParams` query,
 the hash including `#`, the absolute `url`, and the matched `pattern` when one exists. Query and
-hash do not affect route matching.
+hash do not affect route matching. When route data loaders are configured, `data` contains an
+immutable map from each matched route pattern to that route's resolved value.
+
+## Nested layouts, guards, and route data
+
+Routes can declare relative children and a layout. A layout wraps that route and its descendants;
+its `children` prop is lazy Myrid child content, so nested route components are created under the
+layout's owner when the layout inserts them:
+
+```ts
+const router = createRouter([
+  {
+    path: "/teams",
+    layout: TeamLayout,
+    loadData: (location, signal) => loadTeamShell(location, signal),
+    children: [
+      {
+        path: ":teamId",
+        beforeEnter: (location, signal) => canViewTeam(location.params.teamId, signal),
+        loadData: (location, signal) => loadTeam(location.params.teamId, signal),
+        load: () => import("./TeamPage").then((module) => module.TeamPage),
+      },
+    ],
+  },
+]);
+```
+
+Parent guards and data loaders run for matched descendants. Data is exposed by normalized route
+pattern, for example `location.data?.["/teams"]` and `location.data?.["/teams/:teamId"]`. A guard
+can return `false` to cancel navigation. Guards and loaders receive an `AbortSignal`; a later
+navigation aborts their work and prevents obsolete results from committing. `router.navigationPending()`
+reads the pending state and `router.onNavigation(listener)` observes transitions.
 
 ## Navigation and links
 
@@ -114,14 +146,13 @@ programmatic navigation does not add a history entry. If a `popstate` destinatio
 view stays mounted and the URL is restored with `replaceState`. Errors thrown by the error handler
 are caught and sent to `console.error`.
 
-`onError` is the route rendering and navigation failure reporting hook. There are no render-time
-retries, error-boundary components, or route guards. Route loaders are async and may use native
+`onError` reports route render, route data, and loader failures. Client guards only control
+navigation experience and are not an authorization boundary. Route module loaders may use native
 dynamic imports. The router deduplicates an in-flight load for the same route module; a rejected
 load can be retried on a later navigation. Multiple mounted `RouterView`s share router listeners.
 Disposal unregisters that view and prevents its pending navigation from committing into its host.
 
 ## Limits
 
-This package does not implement nested route layouts, server-side rendering, file-based routes,
-route guards, or authentication. The server remains responsible for
-authorization and trusted business rules.
+This package does not implement server-side rendering or file-based routes. The server remains
+responsible for authorization and trusted business rules.

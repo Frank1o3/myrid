@@ -17,11 +17,15 @@ export function listen(target, type, listener, options) {
     typeof listener !== "function" &&
     (typeof listener !== "object" || typeof listener.handleEvent !== "function")
   ) {
-    throw new TypeError("Myrid event listener must be a function or EventListenerObject.");
+    throw new TypeError(
+      "Myrid event listener must be a function or EventListenerObject.",
+    );
   }
   const owner = activeOwner;
   if (owner === null || owner.disposed) {
-    throw new Error("Myrid event listeners must be registered inside an active owner or effect.");
+    throw new Error(
+      "Myrid event listeners must be registered inside an active owner or effect.",
+    );
   }
   if (owner.kind === "owner") {
     target.addEventListener(type, listener, {

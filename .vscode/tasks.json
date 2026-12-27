@@ -2,6 +2,12 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Myrid: cargo fmt",
+      "type": "shell",
+      "command": "cargo fmt --all",
+      "problemMatcher": []
+    },
+    {
       "label": "Myrid: cargo fmt check",
       "type": "shell",
       "command": "cargo fmt --all -- --check",
@@ -17,6 +23,18 @@
       "label": "Myrid: cargo clippy",
       "type": "shell",
       "command": "cargo clippy --workspace --all-targets -- -D warnings",
+      "problemMatcher": []
+    },
+    {
+      "label": "Myrid: format Node packages",
+      "type": "shell",
+      "command": "npx prettier --write \"packages/**/*.{js,mjs,cjs,ts,tsx,json,css,md}\"",
+      "problemMatcher": []
+    },
+    {
+      "label": "Myrid: check Node package formatting",
+      "type": "shell",
+      "command": "npx prettier --check \"packages/**/*.{js,mjs,cjs,ts,tsx,json,css,md}\"",
       "problemMatcher": []
     }
   ]

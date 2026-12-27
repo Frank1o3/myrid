@@ -1,6 +1,11 @@
 // @ts-check
 
-import { activeObserver, activeOwner, setActiveObserver, setActiveOwner } from "./context.js";
+import {
+  activeObserver,
+  activeOwner,
+  setActiveObserver,
+  setActiveOwner,
+} from "./context.js";
 import { captureError, throwCaptured } from "./errors.js";
 
 /** @typedef {import("./context.js").Cleanup} Cleanup */
@@ -12,6 +17,9 @@ import { captureError, throwCaptured } from "./errors.js";
 export function disposeObserver(observer) {
   if (observer.disposed) return;
   observer.disposed = true;
+  observer.cancelScheduled?.();
+  observer.cancelScheduled = undefined;
+  observer.scheduled = false;
   /** @type {unknown[]} */
   const errors = [];
 
@@ -53,10 +61,12 @@ export function disposeChildren(owner, errors) {
   owner.children.clear();
 }
 
-/** @param {OwnerNode} node */
+/** @param {import("./context.js").OwnedNode} node */
 function disposeNode(node) {
   if (node.kind === "effect") {
     disposeObserver(node);
+  } else if (node.kind === "computed") {
+    node.dispose();
   } else {
     disposeOwner(node);
   }

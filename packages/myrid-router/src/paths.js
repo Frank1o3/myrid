@@ -9,10 +9,18 @@ export function normalizeRoutePath(value, description = "route path") {
     value.includes("#") ||
     value.includes("\\")
   ) {
-    throw new TypeError(`${description} must be an absolute path without query, hash, or backslash.`);
+    throw new TypeError(
+      `${description} must be an absolute path without query, hash, or backslash.`,
+    );
   }
   const path = normalizePathname(value);
-  if (path !== "/" && path.slice(1).split("/").some((part) => part.length === 0)) {
+  if (
+    path !== "/" &&
+    path
+      .slice(1)
+      .split("/")
+      .some((part) => part.length === 0)
+  ) {
     throw new TypeError(`${description} cannot contain empty path segments.`);
   }
   return path;
@@ -38,7 +46,9 @@ export function pathWithinBase(pathname, basePath) {
   const normalized = normalizePathname(pathname);
   if (basePath === "/") return normalized;
   if (normalized === basePath) return "/";
-  return normalized.startsWith(`${basePath}/`) ? normalized.slice(basePath.length) : null;
+  return normalized.startsWith(`${basePath}/`)
+    ? normalized.slice(basePath.length)
+    : null;
 }
 
 /** @param {string} value @param {string} path */
@@ -47,10 +57,14 @@ export function decodeSegment(value, path) {
   try {
     decoded = decodeURIComponent(value);
   } catch {
-    throw new TypeError(`Route path '${path}' contains an invalid percent escape.`);
+    throw new TypeError(
+      `Route path '${path}' contains an invalid percent escape.`,
+    );
   }
   if (decoded.includes("/") || decoded.includes("\\")) {
-    throw new TypeError(`Route path '${path}' contains an encoded path separator.`);
+    throw new TypeError(
+      `Route path '${path}' contains an encoded path separator.`,
+    );
   }
   return decoded;
 }
@@ -58,7 +72,9 @@ export function decodeSegment(value, path) {
 /** @param {string} value @param {string} currentUrl @param {string} basePath */
 export function resolveTarget(value, currentUrl, basePath) {
   if (typeof value !== "string" || value.length === 0) {
-    throw new TypeError("Router navigation target must be a non-empty URL string.");
+    throw new TypeError(
+      "Router navigation target must be a non-empty URL string.",
+    );
   }
   let target = new URL(value, currentUrl);
   if (basePath !== "/" && value.startsWith("/") && !value.startsWith("//")) {

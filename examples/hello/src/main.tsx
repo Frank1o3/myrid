@@ -9,6 +9,8 @@ let routeCleanupCount = 0;
 let lastRouterError = "";
 
 function HomePage(count: Signal<number>) {
+  const iconProps = { viewBox: "0 0 16 16", "aria-label": "Myrid mark" };
+  const customConfig = { label: "ready" };
   return (
     <Card title="Counter">
       <CounterReadout id="count" label="Count" count={count} />
@@ -17,6 +19,13 @@ function HomePage(count: Signal<number>) {
         label="Increment"
         onClick={() => count.update((value) => value + 1)}
       />
+      <svg id="framework-svg" {...iconProps}>
+        <circle cx={8} cy={8} r={6} fill="currentColor" />
+        <foreignObject width={4} height={4}>
+          <div id="svg-html-island">HTML island</div>
+        </foreignObject>
+      </svg>
+      <myrid-test-control id="custom-element" config={customConfig} />
     </Card>
   );
 }

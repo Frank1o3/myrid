@@ -14,6 +14,10 @@ use crate::{MyridError, config::DiscoveredProject, error::source_location};
 
 pub(crate) const RUNTIME_MODULE_ID: &str = "@myrid/runtime";
 pub(crate) const ROUTER_MODULE_ID: &str = "@myrid/router";
+pub(crate) const CLIENT_MODULE_ID: &str = "@myrid/client";
+pub(crate) const REALTIME_MODULE_ID: &str = "@myrid/realtime";
+pub(crate) const UI_MODULE_ID: &str = "@myrid/ui";
+const UI_STYLESHEET_ID: &str = "@myrid/ui/styles.css";
 
 #[derive(Clone, Debug)]
 pub(crate) struct ProjectGraph {
@@ -31,7 +35,7 @@ pub(crate) struct SourceModule {
     pub(crate) dependencies: Vec<DependencyEdge>,
     pub(crate) has_jsx: bool,
     pub(crate) is_css_module: bool,
-    pub(crate) is_router_module: bool,
+    pub(crate) is_first_party_module: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -79,6 +83,24 @@ pub(crate) fn build_graph(project: &DiscoveredProject) -> Result<ProjectGraph, M
     for path in project.entrypoints.values() {
         visit_module(&mut graph, path)?;
     }
+    let packages = [
+        RUNTIME_MODULE_ID,
+        ROUTER_MODULE_ID,
+        CLIENT_MODULE_ID,
+        REALTIME_MODULE_ID,
+        UI_MODULE_ID,
+    ];
+    for package in packages {
+        if graph.modules.values().any(|module| {
+            module
+                .dependencies
+                .iter()
+                .any(|dependency| dependency.target == package)
+        }) && !graph.modules.contains_key(package)
+        {
+            visit_first_party_package(&mut graph, package)?;
+        }
+    }
 
     let all_sources = scan_project_sources(&project.root_path, &project.output_path)?;
     graph.unused_modules = all_sources
@@ -104,7 +126,7 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
             dependencies: Vec::new(),
             has_jsx,
             is_css_module: false,
-            is_router_module: false,
+            is_first_party_module: false,
         },
     );
 
@@ -113,16 +135,16 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
         if reference.type_only {
             let source = graph.modules[&id].source.as_str();
             if reference.specifier.ends_with(".css") {
-                resolve_stylesheet_import(
-                    &graph.root,
-                    path,
-                    &reference.specifier,
-                    &reference.span,
-                    source,
-                )?;
-            } else if reference.specifier != RUNTIME_MODULE_ID
-                && reference.specifier != ROUTER_MODULE_ID
-            {
+                if reference.specifier != UI_STYLESHEET_ID {
+                    resolve_stylesheet_import(
+                        &graph.root,
+                        path,
+                        &reference.specifier,
+                        &reference.span,
+                        source,
+                    )?;
+                }
+            } else if !is_first_party_specifier(&reference.specifier) {
                 resolve_module_import(
                     &graph.root,
                     path,
@@ -135,12 +157,9 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
             continue;
         }
         let (target, kind) = match reference.kind {
-            DependencyKind::Module if reference.specifier == RUNTIME_MODULE_ID => {
-                (RUNTIME_MODULE_ID.to_owned(), DependencyKind::Module)
-            }
-            DependencyKind::Module if reference.specifier == ROUTER_MODULE_ID => {
-                visit_router_module(graph);
-                (ROUTER_MODULE_ID.to_owned(), DependencyKind::Module)
+            DependencyKind::Module if is_first_party_specifier(&reference.specifier) => {
+                visit_first_party_package(graph, &reference.specifier)?;
+                (reference.specifier.clone(), DependencyKind::Module)
             }
             DependencyKind::Module => {
                 let resolved = resolve_module_import(
@@ -155,18 +174,30 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
             }
             DependencyKind::GlobalStylesheet | DependencyKind::CssModule => {
                 let source = graph.modules[&id].source.clone();
-                let resolved = resolve_stylesheet_import(
-                    &graph.root,
-                    path,
-                    &reference.specifier,
-                    &reference.span,
-                    &source,
-                )?;
-                let target = visit_stylesheet(
-                    graph,
-                    &resolved,
-                    reference.kind == DependencyKind::CssModule,
-                )?;
+                let target = if reference.specifier == UI_STYLESHEET_ID
+                    && reference.kind == DependencyKind::GlobalStylesheet
+                {
+                    visit_ui_stylesheet(graph)
+                } else {
+                    let resolved = resolve_stylesheet_import(
+                        &graph.root,
+                        path,
+                        &reference.specifier,
+                        &reference.span,
+                        &source,
+                    )?;
+                    visit_stylesheet(
+                        graph,
+                        &resolved,
+                        reference.kind == DependencyKind::CssModule,
+                    )?
+                };
+                let resolved = graph
+                    .stylesheets
+                    .get(&target)
+                    .expect("visited stylesheet source exists")
+                    .path
+                    .clone();
                 if reference.kind == DependencyKind::CssModule {
                     graph
                         .modules
@@ -177,7 +208,7 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
                             dependencies: Vec::new(),
                             has_jsx: false,
                             is_css_module: true,
-                            is_router_module: false,
+                            is_first_party_module: false,
                         });
                 }
                 (target, reference.kind)
@@ -215,25 +246,138 @@ fn visit_module(graph: &mut ProjectGraph, path: &Path) -> Result<String, MyridEr
     Ok(id)
 }
 
-fn visit_router_module(graph: &mut ProjectGraph) {
-    graph
-        .modules
-        .entry(ROUTER_MODULE_ID.to_owned())
-        .or_insert_with(|| SourceModule {
-            path: PathBuf::from(ROUTER_MODULE_ID),
-            source: include_str!("../../../packages/myrid-router/src/index.js").to_owned(),
-            dependencies: vec![DependencyEdge {
-                specifier: RUNTIME_MODULE_ID.to_owned(),
-                target: RUNTIME_MODULE_ID.to_owned(),
-                is_reexport: false,
+fn is_first_party_specifier(specifier: &str) -> bool {
+    matches!(
+        specifier,
+        RUNTIME_MODULE_ID | ROUTER_MODULE_ID | CLIENT_MODULE_ID | REALTIME_MODULE_ID | UI_MODULE_ID
+    )
+}
+
+fn visit_first_party_package(graph: &mut ProjectGraph, package_id: &str) -> Result<(), MyridError> {
+    if graph.modules.contains_key(package_id) {
+        return Ok(());
+    }
+    let package = package_id.strip_prefix("@myrid/").ok_or_else(|| {
+        MyridError::config(
+            Path::new(package_id),
+            None,
+            "invalid first-party package identifier",
+        )
+    })?;
+    let sources = crate::first_party::first_party_sources(package).ok_or_else(|| {
+        MyridError::config(
+            Path::new(package_id),
+            None,
+            format!("the first-party package `{package_id}` is not available in this compiler"),
+        )
+    })?;
+    let ids = sources
+        .iter()
+        .map(|(file, _)| (file.to_string(), package_file_id(package, file)))
+        .collect::<BTreeMap<_, _>>();
+
+    for (file, source) in &sources {
+        let id = package_file_id(package, file);
+        graph.modules.insert(
+            id,
+            SourceModule {
+                path: PathBuf::from(format!("packages/myrid-{package}/src/{file}")),
+                source: (*source).to_owned(),
+                dependencies: Vec::new(),
+                has_jsx: false,
+                is_css_module: false,
+                is_first_party_module: true,
+            },
+        );
+    }
+
+    for (file, source) in &sources {
+        let id = package_file_id(package, file);
+        let path = PathBuf::from(format!("packages/myrid-{package}/src/{file}"));
+        let (references, _) = parse_import_references(&path, source)?;
+        let mut dependencies = Vec::new();
+        for reference in references {
+            if reference.type_only {
+                continue;
+            }
+            let target = if is_first_party_specifier(&reference.specifier) {
+                visit_first_party_package(graph, &reference.specifier)?;
+                reference.specifier.clone()
+            } else if reference.specifier.starts_with("./")
+                || reference.specifier.starts_with("../")
+            {
+                let target_file = resolve_package_file(file, &reference.specifier).ok_or_else(|| {
+                    MyridError::config(
+                        &path,
+                        Some(source_location(source, reference.span.start as usize)),
+                        format!("first-party package import `{}` leaves its package or cannot be resolved", reference.specifier),
+                    )
+                })?;
+                ids.get(&target_file).cloned().ok_or_else(|| {
+                    MyridError::config(
+                        &path,
+                        Some(source_location(source, reference.span.start as usize)),
+                        format!("first-party package module `{target_file}` is missing"),
+                    )
+                })?
+            } else {
+                return Err(MyridError::config(
+                    &path,
+                    Some(source_location(source, reference.span.start as usize)),
+                    format!(
+                        "first-party package import `{}` is not an internal Myrid package module",
+                        reference.specifier
+                    ),
+                ));
+            };
+            dependencies.push(DependencyEdge {
+                specifier: reference.specifier,
+                target,
+                is_reexport: reference.is_reexport,
                 is_compiler_generated: false,
                 kind: DependencyKind::Module,
-                dynamic: false,
-            }],
-            has_jsx: false,
-            is_css_module: false,
-            is_router_module: true,
-        });
+                dynamic: reference.dynamic,
+            });
+        }
+        graph
+            .modules
+            .get_mut(&id)
+            .expect("first-party source was inserted")
+            .dependencies = dependencies;
+    }
+    Ok(())
+}
+
+fn package_file_id(package: &str, file: &str) -> String {
+    if file == "index.js" {
+        format!("@myrid/{package}")
+    } else {
+        format!("@myrid/{package}/{file}")
+    }
+}
+
+fn resolve_package_file(importer: &str, specifier: &str) -> Option<String> {
+    let mut path = PathBuf::from(importer).parent()?.join(specifier);
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::Normal(value) => normalized.push(value),
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    return None;
+                }
+            }
+            Component::RootDir | Component::Prefix(_) => return None,
+        }
+    }
+    path = normalized;
+    let file = path.to_string_lossy().replace('\\', "/");
+    if file.ends_with(".js") {
+        Some(file)
+    } else {
+        Some(format!("{file}.js"))
+    }
 }
 
 fn parse_import_references(
@@ -605,6 +749,19 @@ fn visit_stylesheet(
     Ok(id)
 }
 
+fn visit_ui_stylesheet(graph: &mut ProjectGraph) -> String {
+    graph
+        .stylesheets
+        .entry(UI_STYLESHEET_ID.to_owned())
+        .or_insert_with(|| crate::css::StylesheetSource {
+            id: UI_STYLESHEET_ID.to_owned(),
+            path: PathBuf::from("packages/myrid-ui/styles.css"),
+            source: include_str!("../../../packages/myrid-ui/styles.css").to_owned(),
+            is_module: false,
+        });
+    UI_STYLESHEET_ID.to_owned()
+}
+
 #[derive(Default)]
 struct ModuleRestrictions {
     dynamic_imports: Vec<ImportReference>,
@@ -752,7 +909,7 @@ fn resolve_local_import(
             source,
             span.start as usize,
             format!(
-                "unsupported module specifier `{specifier}`; use a relative import, `{RUNTIME_MODULE_ID}`, or `{ROUTER_MODULE_ID}`"
+                "unsupported module specifier `{specifier}`; use a relative import, `{RUNTIME_MODULE_ID}`, `{ROUTER_MODULE_ID}`, `{CLIENT_MODULE_ID}`, `{REALTIME_MODULE_ID}`, or `{UI_MODULE_ID}`"
             ),
         ));
     }

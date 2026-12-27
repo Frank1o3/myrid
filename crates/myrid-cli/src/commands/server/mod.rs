@@ -179,10 +179,12 @@ mod tests {
             NEXT_TEST_DIR.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(project.join("src")).expect("create test project");
-        fs::write(project.join("myrid.toml"), "entry = \"src/main.tsx\"\n")
-            .expect("write config");
-        fs::write(project.join("src/main.tsx"), "function App() { return <main />; }")
-            .expect("write entry");
+        fs::write(project.join("myrid.toml"), "entry = \"src/main.tsx\"\n").expect("write config");
+        fs::write(
+            project.join("src/main.tsx"),
+            "function App() { return <main />; }",
+        )
+        .expect("write entry");
 
         let error = preview([project.clone().into_os_string()])
             .expect_err("preview must require existing output");

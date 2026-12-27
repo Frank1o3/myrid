@@ -73,12 +73,29 @@ fn emits_one_hashed_router_module_with_native_runtime_dependency() {
         "router should be emitted once per project"
     );
     let router = router_modules[0];
+    let package_modules = modules
+        .iter()
+        .filter(|module| {
+            module["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("@myrid/router/"))
+        })
+        .collect::<Vec<_>>();
     assert!(
-        router["dependencies"]
-            .as_array()
-            .expect("router dependency records")
-            .iter()
-            .any(|dependency| dependency == "@myrid/runtime")
+        !package_modules.is_empty(),
+        "router internals should be emitted as native modules"
+    );
+    assert!(
+        package_modules.iter().any(|module| {
+            module["dependencies"]
+                .as_array()
+                .is_some_and(|dependencies| {
+                    dependencies
+                        .iter()
+                        .any(|dependency| dependency == "@myrid/runtime")
+                })
+        }),
+        "a router implementation module should depend on the runtime asset"
     );
 
     let router_file = router["file"].as_str().expect("router asset path");
@@ -103,7 +120,11 @@ fn emits_one_hashed_router_module_with_native_runtime_dependency() {
     let runtime_file = manifest["runtime"]["file"]
         .as_str()
         .expect("runtime asset path");
-    assert!(router_source.contains(&format!("./{}", runtime_file.trim_start_matches("assets/"))));
+    assert!(
+        router_source.contains("./router/"),
+        "router entry should reference emitted internal modules"
+    );
+    assert!(runtime_file.starts_with("assets/runtime."));
 
     let app = modules
         .iter()

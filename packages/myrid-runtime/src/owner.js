@@ -1,6 +1,11 @@
 // @ts-check
 
-import { activeObserver, activeOwner, setActiveObserver, setActiveOwner } from "./context.js";
+import {
+  activeObserver,
+  activeOwner,
+  setActiveObserver,
+  setActiveOwner,
+} from "./context.js";
 import { disposeOwner } from "./disposal.js";
 
 /** @typedef {import("./context.js").Cleanup} Cleanup */
@@ -41,6 +46,8 @@ export function createOwner(callback) {
     children: new Set(),
     cleanups: [],
     abortController: new AbortController(),
+    contexts: new Map(),
+    errorHandler: undefined,
     disposed: false,
   };
   parent?.children.add(state);
@@ -93,7 +100,9 @@ export function createOwner(callback) {
 export function onCleanup(cleanup) {
   validateCleanup(cleanup);
   if (activeOwner === null || activeOwner.disposed) {
-    throw new Error("onCleanup must be called while a Myrid owner or effect is running.");
+    throw new Error(
+      "onCleanup must be called while a Myrid owner or effect is running.",
+    );
   }
   activeOwner.cleanups.push(cleanup);
 }

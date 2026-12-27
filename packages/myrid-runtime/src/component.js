@@ -20,7 +20,11 @@ const mountedTargets = new WeakMap();
  * @param {P} [props]
  * @returns {MountedApplication}
  */
-export function mount(component, target = document.querySelector("#app"), props) {
+export function mount(
+  component,
+  target = document.querySelector("#app"),
+  props,
+) {
   if (typeof component !== "function") {
     throw new TypeError("Myrid component must be a function.");
   }
@@ -82,6 +86,12 @@ export function renderComponent(component, props) {
     const rendered = component(props ?? /** @type {P} */ ({}));
     if (!(rendered instanceof Node)) {
       throw new TypeError("Myrid component must return a DOM Node.");
+    }
+    if (
+      !(rendered instanceof DocumentFragment) &&
+      rendered.parentNode !== null
+    ) {
+      throw new TypeError("Myrid component must return a detached DOM Node.");
     }
     root = rendered;
     scope.onCleanup(() => removeNode(rendered));

@@ -18,13 +18,8 @@ const RESPONSE_FORMATS = new Set([
  * @param {unknown} format
  */
 export function assertResponseFormat(format) {
-  if (
-    typeof format !== "string" ||
-    !RESPONSE_FORMATS.has(format)
-  ) {
-    throw new TypeError(
-      `Unsupported response format '${String(format)}'.`,
-    );
+  if (typeof format !== "string" || !RESPONSE_FORMATS.has(format)) {
+    throw new TypeError(`Unsupported response format '${String(format)}'.`);
   }
 }
 
@@ -160,10 +155,7 @@ function isJSONContentType(contentType) {
     return false;
   }
 
-  const mediaType = contentType
-    .split(";", 1)[0]
-    .trim()
-    .toLowerCase();
+  const mediaType = contentType.split(";", 1)[0].trim().toLowerCase();
 
   return (
     mediaType === "application/json" ||

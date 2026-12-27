@@ -7,6 +7,9 @@ type Flag = Attr<boolean>;
 type Numeric = Attr<number | string>;
 type TrueFalse = Attr<"true" | "false">;
 type Tristate = Attr<"true" | "false" | "mixed">;
+type Style =
+  | Text
+  | Readonly<Record<string, string | number | boolean | null | undefined>>;
 
 type EventHandler<T, E extends Event> =
   | ((event: E & { readonly currentTarget: T }) => void)
@@ -36,7 +39,9 @@ interface AriaAttributes {
   "aria-colindex"?: Numeric;
   "aria-colspan"?: Numeric;
   "aria-controls"?: Text;
-  "aria-current"?: Attr<"page" | "step" | "location" | "date" | "time" | "true" | "false">;
+  "aria-current"?: Attr<
+    "page" | "step" | "location" | "date" | "time" | "true" | "false"
+  >;
   "aria-describedby"?: Text;
   "aria-description"?: Text;
   "aria-details"?: Text;
@@ -44,7 +49,9 @@ interface AriaAttributes {
   "aria-errormessage"?: Text;
   "aria-expanded"?: TrueFalse;
   "aria-flowto"?: Text;
-  "aria-haspopup"?: Attr<"true" | "false" | "menu" | "listbox" | "tree" | "grid" | "dialog">;
+  "aria-haspopup"?: Attr<
+    "true" | "false" | "menu" | "listbox" | "tree" | "grid" | "dialog"
+  >;
   "aria-hidden"?: TrueFalse;
   "aria-invalid"?: Attr<"true" | "false" | "grammar" | "spelling">;
   "aria-keyshortcuts"?: Text;
@@ -78,10 +85,11 @@ interface AriaAttributes {
 
 interface GlobalAttributes<T> extends AriaAttributes, EventAttributes<T> {
   children?: MyridChildren;
+  ref?: ((element: T | null) => void) | { current: T | null };
   id?: Text;
   class?: Text;
   className?: Text;
-  style?: Text;
+  style?: Style;
   title?: Text;
   lang?: Text;
   dir?: Attr<"ltr" | "rtl" | "auto">;
@@ -98,9 +106,15 @@ interface GlobalAttributes<T> extends AriaAttributes, EventAttributes<T> {
   contenteditable?: Attr<"" | "true" | "false" | "plaintext-only">;
   translate?: Attr<"yes" | "no">;
   popover?: Attr<"" | "auto" | "manual">;
-  inputmode?: Attr<"none" | "text" | "decimal" | "numeric" | "tel" | "search" | "email" | "url">;
-  enterkeyhint?: Attr<"enter" | "done" | "go" | "next" | "previous" | "search" | "send">;
-  autocapitalize?: Attr<"off" | "none" | "on" | "sentences" | "words" | "characters">;
+  inputmode?: Attr<
+    "none" | "text" | "decimal" | "numeric" | "tel" | "search" | "email" | "url"
+  >;
+  enterkeyhint?: Attr<
+    "enter" | "done" | "go" | "next" | "previous" | "search" | "send"
+  >;
+  autocapitalize?: Attr<
+    "off" | "none" | "on" | "sentences" | "words" | "characters"
+  >;
 }
 
 interface VoidAttributes<T> extends Omit<GlobalAttributes<T>, "children"> {
@@ -147,7 +161,8 @@ interface AreaAttributes extends VoidAttributes<HTMLAreaElement> {
   download?: Attr<string | boolean>;
 }
 
-interface ButtonAttributes extends GlobalAttributes<HTMLButtonElement>, FormOverrideAttributes {
+interface ButtonAttributes
+  extends GlobalAttributes<HTMLButtonElement>, FormOverrideAttributes {
   type?: Attr<"button" | "submit" | "reset">;
   name?: Text;
   value?: Numeric;
@@ -168,11 +183,34 @@ interface FormAttributes extends GlobalAttributes<HTMLFormElement> {
   "accept-charset"?: Text;
 }
 
-interface InputAttributes extends VoidAttributes<HTMLInputElement>, FormOverrideAttributes, SizeAttributes {
+interface InputAttributes
+  extends
+    VoidAttributes<HTMLInputElement>,
+    FormOverrideAttributes,
+    SizeAttributes {
   type?: Attr<
-    | "button" | "checkbox" | "color" | "date" | "datetime-local" | "email" | "file"
-    | "hidden" | "image" | "month" | "number" | "password" | "radio" | "range"
-    | "reset" | "search" | "submit" | "tel" | "text" | "time" | "url" | "week"
+    | "button"
+    | "checkbox"
+    | "color"
+    | "date"
+    | "datetime-local"
+    | "email"
+    | "file"
+    | "hidden"
+    | "image"
+    | "month"
+    | "number"
+    | "password"
+    | "radio"
+    | "range"
+    | "reset"
+    | "search"
+    | "submit"
+    | "tel"
+    | "text"
+    | "time"
+    | "url"
+    | "week"
   >;
   name?: Text;
   value?: Numeric | boolean;
@@ -231,7 +269,8 @@ interface OptionAttributes extends GlobalAttributes<HTMLOptionElement> {
   disabled?: Flag;
 }
 
-interface ImgAttributes extends VoidAttributes<HTMLImageElement>, FetchAttributes, SizeAttributes {
+interface ImgAttributes
+  extends VoidAttributes<HTMLImageElement>, FetchAttributes, SizeAttributes {
   src?: Text;
   srcset?: Text;
   sizes?: Text;
@@ -242,7 +281,8 @@ interface ImgAttributes extends VoidAttributes<HTMLImageElement>, FetchAttribute
   usemap?: Text;
 }
 
-interface IframeAttributes extends GlobalAttributes<HTMLIFrameElement>, SizeAttributes {
+interface IframeAttributes
+  extends GlobalAttributes<HTMLIFrameElement>, SizeAttributes {
   src?: Text;
   srcdoc?: Text;
   name?: Text;
@@ -262,12 +302,14 @@ interface MediaAttributes<T> extends GlobalAttributes<T>, FetchAttributes {
   preload?: Attr<"none" | "metadata" | "auto">;
 }
 
-interface VideoAttributes extends MediaAttributes<HTMLVideoElement>, SizeAttributes {
+interface VideoAttributes
+  extends MediaAttributes<HTMLVideoElement>, SizeAttributes {
   poster?: Text;
   playsinline?: Flag;
 }
 
-interface SourceAttributes extends VoidAttributes<HTMLSourceElement>, SizeAttributes {
+interface SourceAttributes
+  extends VoidAttributes<HTMLSourceElement>, SizeAttributes {
   src?: Text;
   srcset?: Text;
   sizes?: Text;
@@ -279,7 +321,9 @@ interface TrackAttributes extends VoidAttributes<HTMLTrackElement> {
   src?: Text;
   srclang?: Text;
   label?: Text;
-  kind?: Attr<"subtitles" | "captions" | "descriptions" | "chapters" | "metadata">;
+  kind?: Attr<
+    "subtitles" | "captions" | "descriptions" | "chapters" | "metadata"
+  >;
   default?: Flag;
 }
 
@@ -291,19 +335,129 @@ interface CellAttributes<T> extends GlobalAttributes<T> {
 
 /** HTML elements that only need the global attributes. */
 type PlainTag =
-  | "abbr" | "address" | "article" | "aside" | "b" | "bdi" | "bdo" | "caption" | "cite"
-  | "code" | "datalist" | "dd" | "dfn" | "div" | "dl" | "dt" | "em" | "figcaption"
-  | "figure" | "footer" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "header" | "hgroup"
-  | "i" | "kbd" | "legend" | "main" | "mark" | "menu" | "nav" | "noscript" | "p"
-  | "picture" | "pre" | "rp" | "rt" | "ruby" | "s" | "samp" | "search" | "section"
-  | "small" | "span" | "strong" | "sub" | "summary" | "sup" | "table" | "tbody"
-  | "tfoot" | "thead" | "tr" | "u" | "ul" | "var";
+  | "abbr"
+  | "address"
+  | "article"
+  | "aside"
+  | "b"
+  | "bdi"
+  | "bdo"
+  | "caption"
+  | "cite"
+  | "code"
+  | "datalist"
+  | "dd"
+  | "dfn"
+  | "div"
+  | "dl"
+  | "dt"
+  | "em"
+  | "figcaption"
+  | "figure"
+  | "footer"
+  | "h1"
+  | "h2"
+  | "h3"
+  | "h4"
+  | "h5"
+  | "h6"
+  | "header"
+  | "hgroup"
+  | "i"
+  | "kbd"
+  | "legend"
+  | "main"
+  | "mark"
+  | "menu"
+  | "nav"
+  | "noscript"
+  | "p"
+  | "picture"
+  | "pre"
+  | "rp"
+  | "rt"
+  | "ruby"
+  | "s"
+  | "samp"
+  | "search"
+  | "section"
+  | "small"
+  | "span"
+  | "strong"
+  | "sub"
+  | "summary"
+  | "sup"
+  | "table"
+  | "tbody"
+  | "tfoot"
+  | "thead"
+  | "tr"
+  | "u"
+  | "ul"
+  | "var";
 
 type ElementFor<K extends string> = K extends keyof HTMLElementTagNameMap
   ? HTMLElementTagNameMap[K]
   : HTMLElement;
 
 type PlainElements = { [K in PlainTag]: GlobalAttributes<ElementFor<K>> };
+
+interface SvgAttributes<T extends Element> extends GlobalAttributes<T> {
+  xmlns?: Text;
+  viewBox?: Text;
+  preserveAspectRatio?: Text;
+  x?: Numeric;
+  y?: Numeric;
+  cx?: Numeric;
+  cy?: Numeric;
+  r?: Numeric;
+  rx?: Numeric;
+  ry?: Numeric;
+  width?: Numeric;
+  height?: Numeric;
+  d?: Text;
+  points?: Text;
+  fill?: Text;
+  fillOpacity?: Numeric;
+  stroke?: Text;
+  strokeWidth?: Numeric;
+  strokeLinecap?: Attr<"butt" | "round" | "square">;
+  strokeLinejoin?: Attr<"arcs" | "bevel" | "miter" | "round">;
+  transform?: Text;
+  href?: Text;
+  offset?: Numeric;
+  stopColor?: Text;
+  stopOpacity?: Numeric;
+  opacity?: Numeric;
+}
+
+type SvgTag =
+  | "svg"
+  | "g"
+  | "path"
+  | "circle"
+  | "rect"
+  | "line"
+  | "polyline"
+  | "polygon"
+  | "ellipse"
+  | "text"
+  | "tspan"
+  | "defs"
+  | "use"
+  | "title"
+  | "desc"
+  | "clipPath"
+  | "mask"
+  | "linearGradient"
+  | "radialGradient"
+  | "stop"
+  | "marker"
+  | "pattern"
+  | "symbol"
+  | "foreignObject"
+  | "image";
+type SvgElements = { [K in SvgTag]: SvgAttributes<SVGElement> };
 
 declare global {
   namespace JSX {
@@ -316,7 +470,9 @@ declare global {
       children: {};
     }
 
-    interface IntrinsicElements extends PlainElements {
+    interface IntrinsicElements extends PlainElements, SvgElements {
+      [tagName: `myrid-${string}`]: GlobalAttributes<HTMLElement> &
+        Record<string, unknown>;
       a: AnchorAttributes<HTMLAnchorElement>;
       area: AreaAttributes;
       audio: MediaAttributes<HTMLAudioElement>;
@@ -328,10 +484,18 @@ declare global {
       colgroup: GlobalAttributes<HTMLTableColElement> & { span?: Numeric };
       data: GlobalAttributes<HTMLDataElement> & { value?: Numeric };
       del: GlobalAttributes<HTMLModElement> & { cite?: Text; datetime?: Text };
-      details: GlobalAttributes<HTMLDetailsElement> & { open?: Flag; name?: Text };
+      details: GlobalAttributes<HTMLDetailsElement> & {
+        open?: Flag;
+        name?: Text;
+      };
       dialog: GlobalAttributes<HTMLDialogElement> & { open?: Flag };
-      embed: VoidAttributes<HTMLEmbedElement> & SizeAttributes & { src?: Text; type?: Text };
-      fieldset: GlobalAttributes<HTMLFieldSetElement> & { disabled?: Flag; form?: Text; name?: Text };
+      embed: VoidAttributes<HTMLEmbedElement> &
+        SizeAttributes & { src?: Text; type?: Text };
+      fieldset: GlobalAttributes<HTMLFieldSetElement> & {
+        disabled?: Flag;
+        form?: Text;
+        name?: Text;
+      };
       form: FormAttributes;
       hr: VoidAttributes<HTMLHRElement>;
       iframe: IframeAttributes;
@@ -342,26 +506,47 @@ declare global {
       li: GlobalAttributes<HTMLLIElement> & { value?: Numeric };
       map: GlobalAttributes<HTMLMapElement> & { name?: Text };
       meter: GlobalAttributes<HTMLMeterElement> & {
-        value?: Numeric; min?: Numeric; max?: Numeric;
-        low?: Numeric; high?: Numeric; optimum?: Numeric;
+        value?: Numeric;
+        min?: Numeric;
+        max?: Numeric;
+        low?: Numeric;
+        high?: Numeric;
+        optimum?: Numeric;
       };
-      object: GlobalAttributes<HTMLObjectElement> & SizeAttributes & {
-        data?: Text; type?: Text; name?: Text; form?: Text;
-      };
+      object: GlobalAttributes<HTMLObjectElement> &
+        SizeAttributes & {
+          data?: Text;
+          type?: Text;
+          name?: Text;
+          form?: Text;
+        };
       ol: GlobalAttributes<HTMLOListElement> & {
-        start?: Numeric; reversed?: Flag; type?: Attr<"1" | "a" | "A" | "i" | "I">;
+        start?: Numeric;
+        reversed?: Flag;
+        type?: Attr<"1" | "a" | "A" | "i" | "I">;
       };
-      optgroup: GlobalAttributes<HTMLOptGroupElement> & { label?: Text; disabled?: Flag };
+      optgroup: GlobalAttributes<HTMLOptGroupElement> & {
+        label?: Text;
+        disabled?: Flag;
+      };
       option: OptionAttributes;
-      output: GlobalAttributes<HTMLOutputElement> & { for?: Text; form?: Text; name?: Text };
-      progress: GlobalAttributes<HTMLProgressElement> & { value?: Numeric; max?: Numeric };
+      output: GlobalAttributes<HTMLOutputElement> & {
+        for?: Text;
+        form?: Text;
+        name?: Text;
+      };
+      progress: GlobalAttributes<HTMLProgressElement> & {
+        value?: Numeric;
+        max?: Numeric;
+      };
       q: GlobalAttributes<HTMLQuoteElement> & { cite?: Text };
       select: SelectAttributes;
       source: SourceAttributes;
       td: CellAttributes<HTMLTableCellElement>;
       textarea: TextareaAttributes;
       th: CellAttributes<HTMLTableCellElement> & {
-        scope?: Attr<"row" | "col" | "rowgroup" | "colgroup">; abbr?: Text;
+        scope?: Attr<"row" | "col" | "rowgroup" | "colgroup">;
+        abbr?: Text;
       };
       time: GlobalAttributes<HTMLTimeElement> & { datetime?: Text };
       track: TrackAttributes;

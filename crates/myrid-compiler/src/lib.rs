@@ -3,6 +3,7 @@
 mod config;
 mod css;
 mod error;
+mod first_party;
 mod graph;
 mod hash;
 mod module;

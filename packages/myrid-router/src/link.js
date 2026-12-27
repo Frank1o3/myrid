@@ -20,10 +20,14 @@ export function Link(props) {
   if (props.className !== undefined) anchor.className = props.className;
   if (props.target !== undefined) anchor.setAttribute("target", props.target);
   if (props.download !== undefined) {
-    anchor.setAttribute("download", props.download === true ? "" : String(props.download));
+    anchor.setAttribute(
+      "download",
+      props.download === true ? "" : String(props.download),
+    );
   }
   if (props.rel !== undefined) anchor.rel = props.rel;
-  if (props.ariaLabel !== undefined) anchor.setAttribute("aria-label", props.ariaLabel);
+  if (props.ariaLabel !== undefined)
+    anchor.setAttribute("aria-label", props.ariaLabel);
   if (props.replace === true) anchor.setAttribute("data-myrid-replace", "");
   insert(anchor, () => props.children);
   return anchor;

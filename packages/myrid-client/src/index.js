@@ -7,5 +7,6 @@ export {
   HttpError,
   NetworkError,
   RequestAbortedError,
+  RequestTimeoutError,
   ResponseParseError,
 } from "./errors.js";

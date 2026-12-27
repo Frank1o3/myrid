@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlencode, urlparse
 ROOT = Path(__file__).resolve().parents[1]
 BUILD_ASSETS = (ROOT / "examples" / "hello" / "dist" / "assets").resolve()
 NPM_DIST: Path | None = None
+FRAMEWORK_DIST: Path | None = None
 result: list[str] = []
 finished = threading.Event()
 
@@ -24,6 +25,12 @@ finished = threading.Event()
 class Handler(SimpleHTTPRequestHandler):
     def translate_path(self, path: str) -> str:
         request_path = unquote(urlparse(path).path)
+        if request_path.startswith("/framework/") and FRAMEWORK_DIST is not None:
+            relative = Path(request_path.removeprefix("/framework/"))
+            resolved = (FRAMEWORK_DIST / relative).resolve()
+            if resolved == FRAMEWORK_DIST or FRAMEWORK_DIST in resolved.parents:
+                return str(resolved)
+            return str(FRAMEWORK_DIST / "__invalid_asset_path__")
         if request_path.startswith("/npm/") and NPM_DIST is not None:
             relative = Path(request_path.removeprefix("/npm/"))
             resolved = (NPM_DIST / relative).resolve()
@@ -85,7 +92,12 @@ def main() -> int:
         (project / "myrid.toml").write_text(
             'entry = "src/main.tsx"\n[build]\nbase = "/npm/"\n', encoding="utf-8"
         )
-        for project_to_build in (ROOT / "examples" / "hello", project):
+        framework_project = ROOT / "examples" / "framework"
+        for project_to_build in (
+            ROOT / "examples" / "hello",
+            framework_project,
+            project,
+        ):
             build = subprocess.run(
                 [
                     "cargo",
@@ -109,12 +121,20 @@ def main() -> int:
         NPM_DIST = (project / "dist").resolve()
         manifest = json.loads((NPM_DIST / "manifest.json").read_text(encoding="utf-8"))
         npm_entry = manifest["entrypoints"]["app"]["file"]
+        global FRAMEWORK_DIST
+        FRAMEWORK_DIST = (framework_project / "dist").resolve()
+        framework_manifest = json.loads(
+            (FRAMEWORK_DIST / "manifest.json").read_text(encoding="utf-8")
+        )
+        framework_entry = framework_manifest["entrypoints"]["app"]["file"]
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), partial(Handler, directory=ROOT))
         server_thread = threading.Thread(target=server.serve_forever, daemon=True)
         server_thread.start()
         with tempfile.TemporaryDirectory(prefix="myrid-firefox-") as profile:
-            query = urlencode({"npmEntry": npm_entry})
+            query = urlencode(
+                {"npmEntry": npm_entry, "frameworkEntry": framework_entry}
+            )
             url = f"http://127.0.0.1:{server.server_port}/tests/browser-smoke.html?{query}"
             process = subprocess.Popen(
                 [firefox, "--headless", "--no-remote", "--profile", profile, url],
@@ -137,6 +157,7 @@ def main() -> int:
                 server.shutdown()
                 server.server_close()
         NPM_DIST = None
+        FRAMEWORK_DIST = None
 
 
 if __name__ == "__main__":

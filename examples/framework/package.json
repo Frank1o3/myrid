@@ -1,0 +1,19 @@
+{
+  "name": "myrid-framework-integration-example",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cargo run --manifest-path ../../Cargo.toml -p myrid-cli -- build .",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "dependencies": {
+    "@myrid/client": "file:../../packages/myrid-client",
+    "@myrid/realtime": "file:../../packages/myrid-realtime",
+    "@myrid/router": "file:../../packages/myrid-router",
+    "@myrid/runtime": "file:../../packages/myrid-runtime",
+    "@myrid/ui": "file:../../packages/myrid-ui"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  }
+}

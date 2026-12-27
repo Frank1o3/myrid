@@ -717,6 +717,12 @@ fn preserves_valid_cycles_and_reports_duplicate_references() {
         serde_json::json!(["src/first.ts", "src/second.ts"])
     );
     for module in manifest["modules"].as_array().expect("modules array") {
+        if !module["id"]
+            .as_str()
+            .is_some_and(|id| id.starts_with("src/"))
+        {
+            continue;
+        }
         let output = project
             .0
             .join("dist")
@@ -1051,7 +1057,15 @@ export function App() {
         serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
             .expect("parse manifest");
     let modules = manifest["modules"].as_array().expect("modules array");
-    assert_eq!(modules.len(), 3);
+    assert_eq!(
+        modules
+            .iter()
+            .filter(|module| module["id"]
+                .as_str()
+                .is_some_and(|id| id.starts_with("src/")))
+            .count(),
+        3
+    );
     let runtime_name = manifest["runtime"]["file"]
         .as_str()
         .expect("runtime file")

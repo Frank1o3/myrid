@@ -1,6 +1,4 @@
-import type {
-  ClientResponse,
-} from "./response.js";
+import type { ClientResponse } from "./response.js";
 
 /** Base error for Myrid client failures. */
 export declare class ClientError extends Error {
@@ -24,6 +22,12 @@ export declare class NetworkError extends ClientError {
 export declare class RequestAbortedError extends ClientError {
   readonly url: string;
   readonly reason: unknown;
+}
+
+/** A request that exceeded its configured timeout. */
+export declare class RequestTimeoutError extends ClientError {
+  readonly url: string;
+  readonly timeoutMs: number;
 }
 
 /** A response that failed to parse using the requested format. */

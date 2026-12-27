@@ -3,25 +3,294 @@ import test from "node:test";
 
 import {
   createChildren,
+  createContext,
   createOwner,
+  computed,
+  createReducer,
+  batch,
   effect,
   listen,
   onCleanup,
   renderComponent,
   signal,
+  untrack,
+  useContext,
+  withContext,
+  resource,
+  ResourceTimeoutError,
   shouldPreloadModules,
   scheduleModulePreloads,
   loadModuleWithStyles,
 } from "../src/index.js";
 
+test("computed values are lazy, chained, equality-aware, and owner-disposed", () => {
+  const source = signal(2);
+  let calculations = 0;
+  const doubled = computed(() => {
+    calculations += 1;
+    return source.get() * 2;
+  });
+  const label = computed(() => `value:${doubled.get()}`);
+  assert.equal(calculations, 0);
+  assert.equal(label.get(), "value:4");
+  assert.equal(calculations, 1);
+  assert.equal(label.get(), "value:4");
+  assert.equal(calculations, 1);
+
+  let runs = 0;
+  const parity = computed(() => source.get() % 2);
+  const stop = effect(() => {
+    parity.get();
+    runs += 1;
+  });
+  source.set(4);
+  assert.equal(calculations, 2);
+  assert.equal(runs, 1);
+  source.set(5);
+  assert.equal(runs, 2);
+  stop();
+  doubled.dispose();
+  assert.throws(() => doubled.get(), /disposed/);
+});
+
+test("batch groups nested writes and effects observe settled computed values", () => {
+  const left = signal(1);
+  const right = signal(2);
+  const sum = computed(() => left.get() + right.get());
+  const seen = [];
+  effect(() => seen.push(sum.get()));
+  batch(() => {
+    left.set(3);
+    batch(() => {
+      right.set(4);
+      left.set(5);
+    });
+    assert.equal(sum.get(), 9);
+  });
+  assert.deepEqual(seen, [3, 9]);
+});
+
+test("batch flushes updates after errors and preserves both callback and observer failures", () => {
+  const value = signal(0);
+  let runs = 0;
+  effect(() => {
+    value.get();
+    runs += 1;
+  });
+  assert.throws(
+    () =>
+      batch(() => {
+        value.set(1);
+        throw new Error("batch callback failed");
+      }),
+    /batch callback failed/,
+  );
+  assert.equal(runs, 2);
+
+  const stop = effect(() => {
+    if (value.get() === 2) throw new Error("effect update failed");
+  });
+  assert.throws(
+    () =>
+      batch(() => {
+        value.set(2);
+        throw new Error("another callback failure");
+      }),
+    AggregateError,
+  );
+  stop();
+});
+
+test("untrack avoids adding dependencies while preserving surrounding tracking", () => {
+  const tracked = signal(1);
+  const incidental = signal(10);
+  let runs = 0;
+  let observed;
+  effect(() => {
+    observed = tracked.get() + untrack(() => incidental.get());
+    runs += 1;
+  });
+  incidental.set(20);
+  assert.equal(runs, 1);
+  assert.equal(observed, 11);
+  tracked.set(2);
+  assert.equal(runs, 2);
+  assert.equal(observed, 22);
+});
+
+test("createReducer dispatches through an ordinary reactive signal", () => {
+  const state = createReducer(0, (current, action) => current + action);
+  let observed;
+  const stop = effect(() => {
+    observed = state.get();
+  });
+  state.dispatch(2);
+  state.dispatch(3);
+  assert.equal(state.get(), 5);
+  assert.equal(observed, 5);
+  stop();
+});
+
+test("scheduled effects coalesce updates and can be disposed before a queued run", async () => {
+  const value = signal(0);
+  let runs = 0;
+  const stop = effect(
+    () => {
+      value.get();
+      runs += 1;
+    },
+    { phase: "microtask" },
+  );
+  value.set(1);
+  value.set(2);
+  assert.equal(runs, 1);
+  await Promise.resolve();
+  assert.equal(runs, 2);
+  value.set(3);
+  stop();
+  await Promise.resolve();
+  assert.equal(runs, 2);
+});
+
+test("post effects run after the microtask phase and cancel on disposal", async () => {
+  const value = signal(0);
+  const order = [];
+  const stop = effect(
+    () => {
+      order.push(`post:${value.get()}`);
+    },
+    { phase: "post" },
+  );
+  effect(
+    () => {
+      order.push(`microtask:${value.get()}`);
+    },
+    { phase: "microtask" },
+  );
+  value.set(1);
+  assert.deepEqual(order, ["post:0", "microtask:0"]);
+  await Promise.resolve();
+  assert.deepEqual(order, ["post:0", "microtask:0", "microtask:1"]);
+  stop();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(order, ["post:0", "microtask:0", "microtask:1"]);
+});
+
+test("contexts resolve the nearest active owner and clean up with provider scopes", () => {
+  const theme = createContext("light");
+  const values = [];
+  const root = createOwner(() => {
+    values.push(useContext(theme));
+    withContext(theme, "dark", () => {
+      values.push(useContext(theme));
+      withContext(theme, "contrast", () => values.push(useContext(theme)));
+      values.push(useContext(theme));
+    });
+    values.push(useContext(theme));
+  });
+  assert.deepEqual(values, ["light", "dark", "contrast", "dark", "light"]);
+  root.dispose();
+});
+
+test("resource tracks reactive keys, aborts obsolete requests, and ignores stale results", async () => {
+  const key = signal("first");
+  /** @type {Map<string, {resolve: (value: string) => void, signal: AbortSignal}>} */
+  const requests = new Map();
+  const value = resource(
+    () => key.get(),
+    (requestKey, context) =>
+      new Promise((resolve) => {
+        requests.set(requestKey, { resolve, signal: context.signal });
+      }),
+  );
+  assert.equal(value.state().status, "pending");
+  await Promise.resolve();
+  key.set("second");
+  await Promise.resolve();
+  assert.equal(requests.get("first")?.signal.aborted, true);
+  requests.get("first")?.resolve("stale");
+  requests.get("second")?.resolve("fresh");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(value.state(), {
+    status: "success",
+    data: "fresh",
+    refreshing: false,
+  });
+  value.dispose();
+});
+
+test("resource supports stale refresh state, explicit cancellation, and retry", async () => {
+  const request = signal(0);
+  let attempts = 0;
+  const value = resource(
+    () => request.get(),
+    async (key, context) => {
+      attempts += 1;
+      if (attempts === 1) throw new Error("temporary");
+      if (key === 2) return new Promise(() => {});
+      return `ok:${context.attempt}`;
+    },
+    { retries: 1, keepPreviousData: true },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(value.data(), "ok:1");
+  request.set(1);
+  assert.equal(value.state().refreshing, true);
+  assert.equal(value.data(), "ok:1");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(value.data(), "ok:0");
+  request.set(2);
+  assert.equal(value.state().refreshing, true);
+  value.cancel("not needed");
+  assert.equal(value.state().status, "cancelled");
+  value.dispose();
+});
+
+test("resource timeout ends even when the fetcher ignores its abort signal", async () => {
+  const value = resource(
+    () => "slow",
+    () => new Promise(() => {}),
+    { timeoutMs: 5 },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  const state = value.state();
+  assert.equal(state.status, "error");
+  assert.equal(state.error instanceof ResourceTimeoutError, true);
+  value.dispose();
+});
+
 test("adaptive delivery uses conservative network and data-saving decisions", () => {
   assert.equal(shouldPreloadModules("eager", { online: false }), true);
-  assert.equal(shouldPreloadModules("progressive", { connection: { downlink: 20 } }), false);
-  assert.equal(shouldPreloadModules("adaptive", { connection: { saveData: true, downlink: 50 } }), false);
-  assert.equal(shouldPreloadModules("adaptive", { connection: { effectiveType: "2g", downlink: 8 } }), false);
-  assert.equal(shouldPreloadModules("adaptive", { connection: { effectiveType: "4g", rtt: 90, downlink: 8 } }), true);
+  assert.equal(
+    shouldPreloadModules("progressive", { connection: { downlink: 20 } }),
+    false,
+  );
+  assert.equal(
+    shouldPreloadModules("adaptive", {
+      connection: { saveData: true, downlink: 50 },
+    }),
+    false,
+  );
+  assert.equal(
+    shouldPreloadModules("adaptive", {
+      connection: { effectiveType: "2g", downlink: 8 },
+    }),
+    false,
+  );
+  assert.equal(
+    shouldPreloadModules("adaptive", {
+      connection: { effectiveType: "4g", rtt: 90, downlink: 8 },
+    }),
+    true,
+  );
   assert.equal(shouldPreloadModules("adaptive", {}), false);
-  assert.equal(shouldPreloadModules("adaptive", { online: false, connection: { downlink: 20 } }), false);
+  assert.equal(
+    shouldPreloadModules("adaptive", {
+      online: false,
+      connection: { downlink: 20 },
+    }),
+    false,
+  );
 });
 
 test("schedules deduplicated native module and stylesheet preloads", () => {
@@ -29,22 +298,40 @@ test("schedules deduplicated native module and stylesheet preloads", () => {
   const previousIdleCallback = globalThis.requestIdleCallback;
   const links = [];
   globalThis.document = {
-    createElement() { return {}; },
-    head: { append(link) { links.push(link); } },
+    createElement() {
+      return {};
+    },
+    head: {
+      append(link) {
+        links.push(link);
+      },
+    },
   };
   globalThis.requestIdleCallback = (callback) => callback();
   try {
-    scheduleModulePreloads(["/lazy-module-test.js"], ["/lazy-style-test.css"], "eager");
-    scheduleModulePreloads(["/lazy-module-test.js"], ["/lazy-style-test.css"], "eager");
+    scheduleModulePreloads(
+      ["/lazy-module-test.js"],
+      ["/lazy-style-test.css"],
+      "eager",
+    );
+    scheduleModulePreloads(
+      ["/lazy-module-test.js"],
+      ["/lazy-style-test.css"],
+      "eager",
+    );
     assert.equal(links.length, 2);
-    assert.deepEqual(links.map((link) => [link.rel, link.as]), [
-      ["modulepreload", undefined],
-      ["preload", "style"],
-    ]);
+    assert.deepEqual(
+      links.map((link) => [link.rel, link.as]),
+      [
+        ["modulepreload", undefined],
+        ["preload", "style"],
+      ],
+    );
   } finally {
     if (previousDocument === undefined) delete globalThis.document;
     else globalThis.document = previousDocument;
-    if (previousIdleCallback === undefined) delete globalThis.requestIdleCallback;
+    if (previousIdleCallback === undefined)
+      delete globalThis.requestIdleCallback;
     else globalThis.requestIdleCallback = previousIdleCallback;
   }
 });
@@ -54,22 +341,41 @@ test("waits for lazy stylesheets before resolving a module and deduplicates requ
   const links = [];
   globalThis.document = {
     baseURI: "https://myrid.test/",
-    querySelectorAll() { return links.filter((link) => link.rel === "stylesheet"); },
+    querySelectorAll() {
+      return links.filter((link) => link.rel === "stylesheet");
+    },
     createElement() {
       const listeners = new Map();
       return {
         sheet: null,
-        addEventListener(type, callback) { listeners.set(type, callback); },
-        fire(type) { listeners.get(type)?.(); this.sheet = {}; },
+        addEventListener(type, callback) {
+          listeners.set(type, callback);
+        },
+        fire(type) {
+          listeners.get(type)?.();
+          this.sheet = {};
+        },
       };
     },
-    head: { append(link) { links.push(link); } },
+    head: {
+      append(link) {
+        links.push(link);
+      },
+    },
   };
   try {
     let moduleResolved = false;
-    const first = loadModuleWithStyles(["/lazy-style-runtime-test.css"], async () => "module");
-    const second = loadModuleWithStyles(["/lazy-style-runtime-test.css"], async () => "cached module");
-    first.then(() => { moduleResolved = true; });
+    const first = loadModuleWithStyles(
+      ["/lazy-style-runtime-test.css"],
+      async () => "module",
+    );
+    const second = loadModuleWithStyles(
+      ["/lazy-style-runtime-test.css"],
+      async () => "cached module",
+    );
+    first.then(() => {
+      moduleResolved = true;
+    });
     await Promise.resolve();
     assert.equal(moduleResolved, false);
     assert.equal(links.length, 1);
@@ -87,30 +393,53 @@ test("removes failed lazy stylesheets and permits a later retry", async () => {
   const links = [];
   globalThis.document = {
     baseURI: "https://myrid.test/",
-    querySelectorAll() { return links.filter((link) => link.rel === "stylesheet" && !link.removed); },
+    querySelectorAll() {
+      return links.filter((link) => link.rel === "stylesheet" && !link.removed);
+    },
     createElement() {
       const listeners = new Map();
       return {
         rel: "",
         sheet: null,
         removed: false,
-        set href(value) { this.resolvedHref = new URL(value, "https://myrid.test/").href; },
-        get href() { return this.resolvedHref; },
-        addEventListener(type, callback) { listeners.set(type, callback); },
-        fire(type) { listeners.get(type)?.(); if (type === "load") this.sheet = {}; },
-        remove() { this.removed = true; },
+        set href(value) {
+          this.resolvedHref = new URL(value, "https://myrid.test/").href;
+        },
+        get href() {
+          return this.resolvedHref;
+        },
+        addEventListener(type, callback) {
+          listeners.set(type, callback);
+        },
+        fire(type) {
+          listeners.get(type)?.();
+          if (type === "load") this.sheet = {};
+        },
+        remove() {
+          this.removed = true;
+        },
       };
     },
-    head: { append(link) { links.push(link); } },
+    head: {
+      append(link) {
+        links.push(link);
+      },
+    },
   };
   try {
-    const failed = loadModuleWithStyles(["/retry-style-runtime-test.css"], async () => "failed module");
+    const failed = loadModuleWithStyles(
+      ["/retry-style-runtime-test.css"],
+      async () => "failed module",
+    );
     assert.equal(links.length, 1);
     links[0].fire("error");
     await assert.rejects(failed, /could not load stylesheet/);
     assert.equal(links[0].removed, true);
 
-    const retried = loadModuleWithStyles(["/retry-style-runtime-test.css"], async () => "retried module");
+    const retried = loadModuleWithStyles(
+      ["/retry-style-runtime-test.css"],
+      async () => "retried module",
+    );
     assert.equal(links.length, 2);
     links[1].fire("load");
     assert.equal(await retried, "retried module");
@@ -127,18 +456,34 @@ test("waits for an existing stylesheet link without appending a duplicate", asyn
     rel: "stylesheet",
     href: "https://myrid.test/existing-style-runtime-test.css",
     sheet: null,
-    addEventListener(type, callback) { listeners.set(type, callback); },
-    fire(type) { listeners.get(type)?.(); if (type === "load") this.sheet = {}; },
+    addEventListener(type, callback) {
+      listeners.set(type, callback);
+    },
+    fire(type) {
+      listeners.get(type)?.();
+      if (type === "load") this.sheet = {};
+    },
   };
   let appended = 0;
   globalThis.document = {
     baseURI: "https://myrid.test/",
-    querySelectorAll() { return [existing]; },
-    createElement() { throw new Error("an existing stylesheet should be reused"); },
-    head: { append() { appended += 1; } },
+    querySelectorAll() {
+      return [existing];
+    },
+    createElement() {
+      throw new Error("an existing stylesheet should be reused");
+    },
+    head: {
+      append() {
+        appended += 1;
+      },
+    },
   };
   try {
-    const module = loadModuleWithStyles(["/existing-style-runtime-test.css"], async () => "module");
+    const module = loadModuleWithStyles(
+      ["/existing-style-runtime-test.css"],
+      async () => "module",
+    );
     assert.equal(appended, 0);
     existing.fire("load");
     assert.equal(await module, "module");
@@ -279,7 +624,10 @@ test("listen attaches to owners and effects, ignores nullish handlers, and valid
     listen(target, "ping", () => {
       ownerCalls += 1;
     });
-    assert.throws(() => listen(target, "ping", /** @type {any} */ ("invalid")), TypeError);
+    assert.throws(
+      () => listen(target, "ping", /** @type {any} */ ("invalid")),
+      TypeError,
+    );
   });
 
   const trigger = signal(0);
@@ -307,7 +655,10 @@ test("listen attaches to owners and effects, ignores nullish handlers, and valid
   owner.dispose();
   target.dispatchEvent(new Event("ping"));
   assert.equal(ownerCalls, 3);
-  assert.throws(() => listen(target, "ping", () => {}), /active owner or effect/);
+  assert.throws(
+    () => listen(target, "ping", () => {}),
+    /active owner or effect/,
+  );
 });
 
 test("createChildren is lazy and validates its callback", () => {
@@ -321,7 +672,10 @@ test("createChildren is lazy and validates its callback", () => {
 });
 
 test("renderComponent validates component reference and cleans up on error", () => {
-  assert.throws(() => renderComponent(/** @type {any} */ ("not-a-component")), TypeError);
+  assert.throws(
+    () => renderComponent(/** @type {any} */ ("not-a-component")),
+    TypeError,
+  );
   const value = signal(0);
   let runs = 0;
   let cleanups = 0;

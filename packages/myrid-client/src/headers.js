@@ -61,16 +61,13 @@ export function serializeBody(body, headers) {
   try {
     serialized = JSON.stringify(body);
   } catch (cause) {
-    throw new TypeError(
-      "Request body could not be serialized as JSON.",
-      { cause },
-    );
+    throw new TypeError("Request body could not be serialized as JSON.", {
+      cause,
+    });
   }
 
   if (serialized === undefined) {
-    throw new TypeError(
-      "Request body did not produce a JSON value.",
-    );
+    throw new TypeError("Request body did not produce a JSON value.");
   }
 
   if (!headers.has("content-type")) {

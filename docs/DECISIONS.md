@@ -1,6 +1,7 @@
 # Myrid architectural decisions
 
 Status labels:
+
 - **Settled**: the project direction has been agreed in principle.
 - **Provisional**: use this direction for the first implementation, but revisit with evidence.
 - **Open**: do not silently decide; evaluate and record the decision.
@@ -338,6 +339,28 @@ Current compiler APIs do not preserve reusable graph/transform state, so no incr
 is made. The dev server performs full-page reloads after successful rebuilds. `preview` serves only
 existing schema version 4 output and obtains its public base from the build manifest, preserving the
 deployment path used by that build.
+
+## D-025: Five-package frontend ownership and compiler embedding
+
+**Status: Settled for the current alpha implementation; package APIs remain provisional**
+
+Keep the browser-facing ecosystem to `@myrid/runtime`, `@myrid/router`, `@myrid/client`,
+`@myrid/realtime`, and `@myrid/ui`. Runtime owns fine-grained state and lifecycle; router owns
+navigation; client owns HTTP; realtime owns WebSocket and Server-Sent Events; UI owns reusable
+interface components and styles. These packages use native browser APIs and depend downward on the
+runtime where lifecycle integration is needed.
+
+The Rust compiler recognizes these five package roots explicitly. It embeds their source at
+compiler build time, resolves package-internal relative imports, emits reachable native ESM modules
+under content hashes, and routes `@myrid/ui/styles.css` through the existing CSS compiler. This
+keeps generated applications independent of a Myrid source checkout while avoiding general npm
+resolution changes. Package manifests remain private pending a separate publication decision.
+
+The runtime provides resources, local `ResourceBoundary` fallbacks, and error boundaries, but not a
+global async render barrier. Applications keep unrelated regions synchronous and render each
+resource's pending/error states locally. The router resolves nested route guards and data loaders
+before replacing only the active route subtree; it does not delay the application shell.
+Implementation status and test evidence are tracked in [`FRAMEWORK_COMPLETENESS.md`](FRAMEWORK_COMPLETENESS.md).
 
 ## Open questions to resolve with working examples
 

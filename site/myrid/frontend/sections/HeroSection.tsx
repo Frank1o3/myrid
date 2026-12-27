@@ -30,16 +30,16 @@ export function HeroSection() {
             <span className="window-language">TSX</span>
           </div>
           <div className="code-body">
-            <div className="code-line"><span className="line-no">01</span><span className="token-keyword">import</span> <span className="token-name">{"{ signal }"}</span> <span className="token-keyword">from</span> <span className="token-string">"@myrid/runtime"</span><span>;</span></div>
+            <div className="code-line"><span className="line-no">01</span><span>import</span> <span className="token-name">{"{ signal }"}</span> <span className="token-keyword">from</span> <span className="token-string">"@myrid/runtime"</span><span>;</span></div>
             <div className="code-line"><span className="line-no">02</span></div>
-            <div className="code-line"><span className="line-no">03</span><span className="token-keyword">const</span> <span className="token-name">count</span> <span className="token-operator">=</span> <span className="token-function">signal</span><span>(0);</span></div>
+            <div className="code-line"><span className="line-no">03</span><span>const</span> <span className="token-name">count</span> <span className="token-operator">=</span> <span className="token-function">signal</span><span>(0);</span></div>
             <div className="code-line"><span className="line-no">04</span></div>
-            <div className="code-line"><span className="line-no">05</span><span className="token-keyword">function</span> <span className="token-function">Counter</span><span>() {"{"}</span></div>
-            <div className="code-line"><span className="line-no">06</span>  <span className="token-keyword">return</span> <span className="token-punct">{"("}</span></div>
-            <div className="code-line"><span className="line-no">07</span>    <span className="token-tag">{"<button>"}</span></div>
-            <div className="code-line"><span className="line-no">08</span>      <span className="token-name">Count: count.get()</span></div>
-            <div className="code-line"><span className="line-no">09</span>    <span className="token-tag">{"</button>"}</span></div>
-            <div className="code-line"><span className="line-no">10</span>  <span className="token-punct">{")"}</span></div>
+            <div className="code-line"><span className="line-no">05</span><span>function</span> <span className="token-function">Counter</span><span>() {"{"}</span></div>
+            <div className="code-line"><span className="line-no">06</span><span>return</span> <span className="token-punct">{"("}</span></div>
+            <div className="code-line"><span className="line-no">07</span><span className="token-tag">{"<button>"}</span></div>
+            <div className="code-line"><span className="line-no">08</span><span className="token-expression">Count: count.get()</span></div>
+            <div className="code-line"><span className="line-no">09</span><span className="token-tag">{"</button>"}</span></div>
+            <div className="code-line"><span className="line-no">10</span><span className="token-punct">{")"}</span></div>
             <div className="code-line"><span className="line-no">11</span><span>{"}"}</span></div>
           </div>
           <div className="window-status">

@@ -178,17 +178,17 @@ export function GettingStartedSection() {
         <div className="install-card">
           <div className="install-card-top"><span>GETTING STARTED</span><span>SHELL</span></div>
           <pre><code><span className="shell-muted"># Clone the project</span>
-<span className="shell-prompt">$</span> git clone https://github.com/Frank1o3/myrid.git
-<span className="shell-prompt">$</span> cd myrid
+            <span className="shell-prompt">$</span> git clone https://github.com/Frank1o3/myrid.git
+            <span className="shell-prompt">$</span> cd myrid
 
-<span className="shell-muted"># Install the CLI from the checkout</span>
-<span className="shell-prompt">$</span> cargo install --path crates/myrid-cli
+            <span className="shell-muted"># Install the CLI from the checkout</span>
+            <span className="shell-prompt">$</span> cargo install --path crates/myrid-cli
 
-<span className="shell-muted"># Create and run an application</span>
-<span className="shell-prompt">$</span> myrid init my-app
-<span className="shell-prompt">$</span> cd my-app
-<span className="shell-prompt">$</span> npm install
-<span className="shell-prompt">$</span> myrid dev</code></pre>
+            <span className="shell-muted"># Create and run an application</span>
+            <span className="shell-prompt">$</span> myrid init my-app
+            <span className="shell-prompt">$</span> cd my-app
+            <span className="shell-prompt">$</span> npm install
+            <span className="shell-prompt">$</span> myrid dev</code></pre>
           <div className="install-card-bottom"><i /> Requires Rust and Node.js</div>
         </div>
       </div>

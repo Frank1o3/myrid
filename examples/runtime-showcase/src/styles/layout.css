@@ -1,0 +1,51 @@
+.site-header {
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  width: min(1180px, calc(100% - 64px));
+  height: 84px;
+  margin: 0 auto;
+  animation: fade-down 650ms ease both;
+}
+.brand { display: inline-flex; align-items: center; gap: 10px; font-size: 1.25rem; font-weight: 850; letter-spacing: -0.07em; }
+.brand-mark {
+  display: inline-flex;
+  align-items: end;
+  justify-content: center;
+  gap: 3px;
+  width: 32px;
+  height: 32px;
+  padding: 7px 6px;
+  border-radius: 10px;
+  background: var(--ink);
+  transform: rotate(-7deg);
+}
+.brand-mark span { width: 4px; border-radius: 5px; background: #c3f4dc; transform-origin: bottom; }
+.brand-mark span:nth-child(1) { height: 9px; }
+.brand-mark span:nth-child(2) { height: 16px; background: #a99bff; }
+.brand-mark span:nth-child(3) { height: 12px; background: #ffad85; }
+.main-nav { display: flex; align-items: center; gap: clamp(18px, 3vw, 38px); color: #626b78; font-size: 0.81rem; font-weight: 650; }
+.main-nav a, .header-link, .footer-links a, .footer-meta a { transition: color 180ms ease; }
+.main-nav a:hover, .header-link:hover, .footer-links a:hover, .footer-meta a:hover { color: var(--violet); }
+.header-link { display: inline-flex; align-items: center; gap: 9px; font-size: 0.8rem; font-weight: 800; }
+.header-link span, .text-link span { color: var(--violet); font-size: 1.1rem; }
+.site-footer {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 1fr;
+  align-items: center;
+  gap: 26px;
+  width: min(1180px, calc(100% - 64px));
+  min-height: 130px;
+  margin: 36px auto 0;
+  border-top: 1px solid var(--line);
+}
+.footer-brand-wrap > p { margin: 9px 0 0; color: #9199a5; font-size: 0.65rem; }
+.footer-brand { font-size: 1rem; }
+.footer-brand .brand-mark { width: 27px; height: 27px; padding: 6px 5px; border-radius: 8px; }
+.footer-brand .brand-mark span:nth-child(2) { height: 13px; }
+.footer-links { display: flex; justify-content: center; flex-wrap: wrap; gap: 12px 20px; color: #737d8b; font-size: 0.68rem; font-weight: 650; }
+.footer-meta { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 16px; color: #8c95a2; font-size: 0.53rem; font-weight: 850; letter-spacing: 0.1em; }
+.footer-meta a { color: var(--ink); }

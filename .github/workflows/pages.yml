@@ -28,7 +28,7 @@ jobs:
       - name: Type-check showcase
         run: npx tsc --project site/myrid/tsconfig.json
       - name: Build static site with Myrid
-        run: cargo run --locked --release -p myrid-cli -- build examples/runtime-showcase
+        run: cargo run --locked --release -p myrid-cli -- build site/myrid
       - name: Upload GitHub Pages artifact
         if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3

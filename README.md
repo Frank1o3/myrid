@@ -309,6 +309,17 @@ real `left-pad@1.3.0` npm install was also checked and fails at its legacy `.js`
 actionable likely-CommonJS diagnostic. CommonJS remains unsupported; syntax detection is targeted
 coverage, not a complete CommonJS parser or compatibility guarantee.
 
+### Runtime-only visual showcase
+
+[`examples/runtime-showcase`](examples/runtime-showcase) is a responsive, animated landing page built with TSX and CSS. It imports only `@myrid/runtime`; it does not load the router, UI, HTTP client, or realtime packages. Its live counter demonstrates signal-driven DOM updates, while the visual motion is handled by CSS.
+
+After installing the repository dependencies from the root, run:
+
+    npx tsc --project examples/runtime-showcase/tsconfig.json
+    cargo run -p myrid-cli -- build examples/runtime-showcase
+
+The compiler writes a static `dist/` application with an HTML entry point, manifest, and hashed browser assets.
+
 ### Installed-package application example
 
 [`examples/npm-app`](examples/npm-app) is a small routed application with `package.json`, a

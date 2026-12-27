@@ -1,6 +1,0 @@
-entry="src/main.tsx"
-output="dist"
-
-[build]
-  base="/myrid/"
-  delivery="adaptive"

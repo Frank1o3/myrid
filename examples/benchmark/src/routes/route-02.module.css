@@ -1,9 +1,0 @@
-.page {
-  border: 1px solid #d1d5db;
-  padding: 1rem;
-}
-
-.page > p:last-of-type {
-  max-width: 58ch;
-  line-height: 1.7;
-}

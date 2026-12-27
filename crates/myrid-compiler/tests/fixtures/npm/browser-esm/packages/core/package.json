@@ -1,1 +1,0 @@
-{"name":"@scope/core","exports":{".":{"browser":"./browser.mjs","import":"./index.mjs","default":"./index.mjs"},"./format":{"browser":"./format-browser.mjs","default":"./format.mjs"},"./import":{"import":"./import.mjs","default":"./default.mjs"},"./lazy":"./lazy.mjs"}}

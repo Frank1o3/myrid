@@ -1,5 +1,0 @@
-entry = "src/main.tsx"
-output = "dist"
-
-[build]
-base = "/framework/"

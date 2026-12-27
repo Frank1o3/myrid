@@ -1,3 +1,0 @@
-import "@myrid/runtime";
-
-export {};

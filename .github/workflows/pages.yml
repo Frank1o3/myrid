@@ -1,28 +1,6 @@
 name: Build and deploy Myrid showcase
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/pages.yml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "packages/myrid-runtime/**"
-      - "site/myrid/**"
-      - "package.json"
-      - "package-lock.json"
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/pages.yml"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "crates/**"
-      - "packages/myrid-runtime/**"
-      - "site/myrid/**"
-      - "package.json"
-      - "package-lock.json"
   workflow_dispatch:
 
 permissions:

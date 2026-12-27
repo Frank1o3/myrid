@@ -1,15 +1,28 @@
-import { signal } from "@myrid/runtime";
-
-const count = signal(0);
+import "./styles/site.css";
+import { SiteHeader, SiteFooter } from "./components/SiteChrome";
+import { HeroSection } from "./sections/HeroSection";
+import {
+  WhySection,
+  ArchitectureSection,
+  PackagesSection,
+  StatusSection,
+  GettingStartedSection,
+} from "./sections/InfoSections";
 
 export function App() {
   return (
-    <main>
-      <h1>Myrid application</h1>
-      <p>Count: {count.get()}</p>
-      <button id="increment" onClick={() => count.update((value) => value + 1)}>
-        Increment
-      </button>
-    </main>
+    <div className="site-shell">
+      <a className="skip-link" href="#main-content">Skip to content</a>
+      <SiteHeader />
+      <main id="main-content">
+        <HeroSection />
+        <WhySection />
+        <ArchitectureSection />
+        <PackagesSection />
+        <StatusSection />
+        <GettingStartedSection />
+      </main>
+      <SiteFooter />
+    </div>
   );
 }

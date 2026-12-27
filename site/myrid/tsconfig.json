@@ -5,8 +5,7 @@
     "moduleResolution": "bundler",
     "jsx": "preserve",
     "strict": true,
-    "noEmit": true,
-    "skipLibCheck": false
+    "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx"]
+  "include": ["frontend/**/*.ts", "frontend/**/*.tsx"]
 }

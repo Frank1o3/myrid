@@ -1,15 +1,28 @@
-# Myrid runtime showcase
+# Myrid showcase
 
-A responsive, animated landing page built with TSX, CSS, and the Myrid browser runtime.
+A multi-page project website built with TSX, CSS, and the Myrid browser runtime.
 
-This example intentionally depends on **only** `@myrid/runtime`. It does not import the router, UI, HTTP client, or realtime packages. The visual treatment uses CSS animations and native HTML elements; the interactive signal panel demonstrates a real runtime update.
+- `src/app.tsx` owns hash-based page selection with a runtime signal and owner-aware event listener.
+- `src/pages/` contains home, architecture, packages, and getting-started pages.
+- `src/components/` contains shared navigation, footer, cards, code panels, preview, and signal playground.
+- `src/styles/` separates tokens, layout, components, page styling, motion, and responsive rules.
 
-## Run from the repository root
+The app imports **only** `@myrid/runtime`. It does not load the router, UI, HTTP client, or realtime package. CSS provides the motion; no remote images, fonts, or animation libraries are required.
 
-1. Install the repository's npm dependencies with `npm install`.
-2. Type-check the example with `npx tsc --project examples/runtime-showcase/tsconfig.json`.
-3. Build the static application with `cargo run -p myrid-cli -- build examples/runtime-showcase`.
+## Build
 
-The build writes `examples/runtime-showcase/dist/index.html`, its manifest, and hashed browser assets. Serve that directory with any static HTTP server to view the result.
+Run from the repository root:
 
-The example uses no remote images, fonts, animation libraries, or UI dependencies.
+```sh
+npm install
+npx tsc --project examples/runtime-showcase/tsconfig.json
+cargo run -p myrid-cli -- build examples/runtime-showcase
+```
+
+The build writes `examples/runtime-showcase/dist/` with HTML, a manifest, and hashed browser assets. Its public base path is `/myrid/` for GitHub Pages.
+
+## GitHub Pages
+
+The repository workflow builds the project and deploys `dist/` when changes reach `main`. Pull requests run type checking and the production build but do not publish a deployment.
+
+Before the first deployment, set **Settings → Pages → Build and deployment → Source → GitHub Actions**.

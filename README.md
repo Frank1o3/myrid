@@ -309,17 +309,18 @@ real `left-pad@1.3.0` npm install was also checked and fails at its legacy `.js`
 actionable likely-CommonJS diagnostic. CommonJS remains unsupported; syntax detection is targeted
 coverage, not a complete CommonJS parser or compatibility guarantee.
 
-### Runtime-only visual showcase
+### Myrid project showcase
 
-[`examples/runtime-showcase`](examples/runtime-showcase) is a responsive, animated landing page built with TSX and CSS. It imports only `@myrid/runtime`; it does not load the router, UI, HTTP client, or realtime packages. Its live counter demonstrates signal-driven DOM updates, while the visual motion is handled by CSS.
+[`examples/runtime-showcase`](examples/runtime-showcase) is the repository's multi-page website, built with Myrid TSX, CSS, and **only** `@myrid/runtime`. It includes home, architecture, packages, and getting-started pages with shared components, a live signal playground, responsive styling, and CSS-driven motion.
 
-After installing the repository dependencies from the root, run:
+The project is configured for GitHub Pages under `/myrid/`. [`.github/workflows/pages.yml`](.github/workflows/pages.yml) type-checks and builds pull requests; pushes to `main` publish the static `dist/` output. Enable **Settings → Pages → Build and deployment → Source → GitHub Actions** once in repository settings.
 
-    npx tsc --project examples/runtime-showcase/tsconfig.json
-    cargo run -p myrid-cli -- build examples/runtime-showcase
+Run its checks and build from the repository root:
 
-The compiler writes a static `dist/` application with an HTML entry point, manifest, and hashed browser assets.
-
+```sh
+npx tsc --project examples/runtime-showcase/tsconfig.json
+cargo run -p myrid-cli -- build examples/runtime-showcase
+```
 ### Installed-package application example
 
 [`examples/npm-app`](examples/npm-app) is a small routed application with `package.json`, a

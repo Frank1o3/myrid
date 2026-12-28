@@ -137,6 +137,24 @@ fn render_text_report(analysis: &ProjectAnalysis, verbose: bool) -> String {
         .expect("write report");
     }
     writeln!(output, "  Modules analyzed: {}", summary.modules_analyzed).expect("write report");
+    writeln!(
+        output,
+        "  Declaration nodes: {}",
+        analysis.declaration_graph.nodes.len()
+    )
+    .expect("write report");
+    writeln!(
+        output,
+        "  Declaration dependencies: {}",
+        analysis.declaration_graph.edges.len()
+    )
+    .expect("write report");
+    writeln!(
+        output,
+        "  Resolved exports: {}",
+        analysis.declaration_graph.exports.len()
+    )
+    .expect("write report");
     if analysis.failures.is_empty() {
         writeln!(output, "  Analysis failures: 0").expect("write report");
     } else {
@@ -184,7 +202,7 @@ fn render_text_report(analysis: &ProjectAnalysis, verbose: bool) -> String {
     .expect("write report");
     writeln!(
         output,
-        "  Import/export analysis:   Complete (syntax-level)"
+        "  Import/export analysis:   Complete (cross-module)"
     )
     .expect("write report");
     writeln!(
@@ -196,7 +214,16 @@ fn render_text_report(analysis: &ProjectAnalysis, verbose: bool) -> String {
     writeln!(output, "  Property analysis:        Not implemented").expect("write report");
     writeln!(output, "  Call graph:               Not implemented").expect("write report");
     writeln!(output, "  Escape analysis:          Not implemented").expect("write report");
-    writeln!(output, "  Side-effect analysis:     Not implemented").expect("write report");
+    writeln!(
+        output,
+        "  Side-effect analysis:     Complete (conservative)"
+    )
+    .expect("write report");
+    writeln!(
+        output,
+        "  Emitted-code analysis:    Complete (when buildable)"
+    )
+    .expect("write report");
     writeln!(output).expect("write report");
 
     writeln!(output, "MODULES").expect("write report");
@@ -205,6 +232,13 @@ fn render_text_report(analysis: &ProjectAnalysis, verbose: bool) -> String {
     }
     for module in &analysis.modules {
         write_module(&mut output, module, verbose);
+    }
+    if !analysis.declaration_graph.effectful_modules.is_empty() {
+        writeln!(output).expect("write report");
+        writeln!(output, "EFFECTFUL OR UNKNOWN MODULES").expect("write report");
+        for module in &analysis.declaration_graph.effectful_modules {
+            writeln!(output, "  {module}").expect("write report");
+        }
     }
 
     if !analysis.failures.is_empty() {

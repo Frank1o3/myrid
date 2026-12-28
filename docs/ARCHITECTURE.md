@@ -211,6 +211,12 @@ edges, but local type-only paths are still checked against the project root. Imp
 symbols without the `type` keyword remain graph edges until export-level analysis is added.
 `myrid analyze` follows validated type-only imports through a separate analysis traversal so
 reachable declaration modules appear in its report; those modules remain absent from browser builds.
+For buildable projects it also analyzes the final lowered JavaScript after JSX helper insertion,
+lazy stylesheet loading, preload injection, and import rewriting. Its declaration graph resolves
+named imports, local exports, re-exports, `export *`, namespace exports, and cycles to declaration
+origins. Unknown top-level evaluation remains retained. The initial known-pure initializer set is
+limited to zero-argument `new Set()`, `new Map()`, `new WeakMap()`, and `Symbol("literal")` calls;
+Oxc scope resolution must show those constructor names are not locally shadowed.
 
 Additional named entries can be declared alongside the primary `entry` in `myrid.toml`. The HTML
 shell loads only `app`; other entries are independent ESM entry files available through the

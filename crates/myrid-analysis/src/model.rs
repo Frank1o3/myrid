@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::Serialize;
 
+use crate::ModuleSideEffects;
 use crate::{AnalysisDiagnostic, SourceKind, SourceSpan};
 
 macro_rules! define_id {
@@ -385,6 +386,8 @@ pub struct ModuleAnalysis {
     pub unresolved_references: Vec<UnresolvedReference>,
     /// Conservatively identified unused local declarations.
     pub unused_local_declarations: Vec<UnusedDeclaration>,
+    /// Conservative effects observed while evaluating top-level module statements.
+    pub side_effects: ModuleSideEffects,
     /// Non-fatal diagnostics produced while analyzing the module.
     pub diagnostics: Vec<AnalysisDiagnostic>,
 }

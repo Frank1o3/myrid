@@ -11,6 +11,7 @@ mod imports;
 mod items;
 mod model;
 mod references;
+mod side_effects;
 mod source;
 mod symbols;
 
@@ -33,6 +34,7 @@ pub use model::{
     ImportSpecifierKind, LocalSymbol, ModuleAnalysis, Reference, ReferenceFlags, ReferenceId,
     SymbolId, TopLevelDeclaration, UnresolvedReference, UnusedDeclaration, VariableKind,
 };
+pub use side_effects::{EffectClassification, EffectRecord, ModuleSideEffects};
 pub use source::{SourceKind, SourceLocation, SourceSpan, source_location, source_span};
 
 /// Analyzes a single source module and returns an owned semantic model.
@@ -79,6 +81,8 @@ pub fn analyze_module(
     let items = extract_items(source, &parsed.program, &semantic);
     let mut declarations = items.declarations;
     let exports = items.exports;
+    let side_effects =
+        side_effects::analyze_side_effects(source, &parsed.program, &semantic, &declarations);
 
     for export in &exports {
         if let Some(symbol_id) = export.symbol
@@ -131,6 +135,7 @@ pub fn analyze_module(
         references,
         unresolved_references,
         unused_local_declarations,
+        side_effects,
         diagnostics,
     })
 }

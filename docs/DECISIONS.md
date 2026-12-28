@@ -366,6 +366,33 @@ resource's pending/error states locally. The router resolves nested route guards
 before replacing only the active route subtree; it does not delay the application shell.
 Implementation status and test evidence are tracked in [`FRAMEWORK_COMPLETENESS.md`](FRAMEWORK_COMPLETENESS.md).
 
+## D-026: Conservative declaration graph and initializer purity
+
+**Status: Settled for the first tree-shaking implementation**
+
+Run export and declaration analysis against the compiler's final emitted JavaScript so compiler
+injected JSX helpers, lazy stylesheet loaders, and preload imports participate in reachability.
+Resolve local exports, re-exports, star exports, namespace exports, and cycles into an explicit
+declaration dependency graph. A module or declaration with unknown top-level evaluation is retained.
+
+The initial known-pure initializer list is intentionally narrow: zero-argument `new Set()`,
+`new Map()`, and `new WeakMap()`, plus `Symbol("literal")`. Oxc semantic resolution must establish
+that each name is unshadowed. Other constructors, calls, property reads, class evaluation,
+destructuring, and unsupported syntax remain effectful or unknown until separately proven safe.
+These rules assume standard, unmodified language intrinsics and do not treat user-defined globals
+as pure.
+
+The pre-optimization production baseline, built from isolated project copies on 2026-12-27, is:
+
+| Project | JavaScript modules | JavaScript bytes | CSS files | CSS bytes |
+| --- | ---: | ---: | ---: | ---: |
+| `site/myrid` | 54 (including runtime) | 182,745 | 7 | 14,293 |
+| Button-only `@myrid/ui` fixture | 34 | 115,836 | 0 | 0 |
+
+The site baseline has 61 emitted JS/CSS files and 197,038 total JS/CSS bytes. The fixture imports
+only `Button` from `@myrid/ui`; its full pre-optimization graph is the comparison point for
+first-party package shaking.
+
 ## Open questions to resolve with working examples
 
 1. Named slots, fragments, multi-root components, and keyed list reconciliation.

@@ -215,5 +215,18 @@ for per-feature status and evidence.
 - [ ] Expand browser accessibility, SVG/custom-element, and spread-attribute coverage.
 
 **Next sequence:** close the runtime/router/UI and integration gaps in this milestone, stabilize
-their public contracts, then begin the compiler analysis and optimization phase. D-025 records the
-five-package ownership model and compiler embedding boundary.
+their public contracts, then continue the compiler analysis and optimization phase.
+D-025 records the five-package ownership model and compiler embedding boundary.
+
+## Milestone 12 — Analyzer and production optimization
+
+**Status:** In progress. Step 1 adds final emitted-code analysis, cross-module export resolution,
+declaration dependencies, and conservative side-effect classification. Steps 2–5 remain pending.
+
+- [x] Resolve exports and re-exports across the final emitted module graph and build an explicit
+      declaration dependency graph, including compiler-injected imports.
+- [x] Classify top-level effects conservatively and document the narrow known-pure initializer set.
+- [ ] Shake unused declarations and modules while preserving uncertain behavior.
+- [ ] Emit one shaken shared ESM asset per used first-party package.
+- [ ] Add function, call graph, escape, and property analyses for safe follow-on optimizations.
+- [ ] Minify emitted JavaScript and measure deterministic output size changes.

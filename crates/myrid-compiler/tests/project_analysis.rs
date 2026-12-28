@@ -572,3 +572,186 @@ fn runs_against_the_existing_hello_example() {
     assert!(analysis.summary.declarations > 0);
     assert!(analysis.summary.references > 0);
 }
+
+#[test]
+fn analyzes_final_compiled_modules_and_injected_runtime_imports() {
+    let project = TestProject::new("entry = \"src/main.tsx\"\n");
+    project.write(
+        "src/main.tsx",
+        "const load = () => import('./lazy');\nexport function App() { return <button className=\"button\" onClick={() => {}}>{load}</button>; }\n",
+    );
+    project.write(
+        "src/lazy.ts",
+        "import './lazy.css'; export const loaded = true;\n",
+    );
+    project.write("src/lazy.css", ".lazy { color: red; }\n");
+
+    let analysis = project.analyze();
+    assert!(analysis.failures.is_empty(), "{:#?}", analysis.failures);
+    let main = module(&analysis, "src/main.tsx");
+    let emitted = main
+        .emitted_analysis
+        .as_ref()
+        .expect("final emitted analysis");
+    let runtime_imports = emitted
+        .imports
+        .iter()
+        .filter(|import| {
+            import.specifiers.iter().any(|specifier| {
+                matches!(
+                    specifier.imported.as_str(),
+                    "setProp" | "insert" | "loadModuleWithStyles" | "scheduleModulePreloads"
+                )
+            })
+        })
+        .flat_map(|import| {
+            import
+                .specifiers
+                .iter()
+                .map(|specifier| specifier.imported.as_str())
+        })
+        .collect::<std::collections::BTreeSet<_>>();
+    for expected in [
+        "insert",
+        "listen",
+        "loadModuleWithStyles",
+        "scheduleModulePreloads",
+    ] {
+        assert!(
+            runtime_imports.contains(expected),
+            "missing injected import {expected}: {:#?}",
+            emitted.imports
+        );
+    }
+    let runtime_declarations = analysis
+        .declaration_graph
+        .edges
+        .iter()
+        .filter(|edge| edge.from.module == "src/main.tsx" && edge.to.module == "@myrid/runtime")
+        .map(|edge| edge.to.declaration)
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(
+        !runtime_declarations.is_empty(),
+        "injected runtime bindings must enter the declaration graph"
+    );
+    assert!(analysis.declaration_graph.entry_roots.contains_key("app"));
+    assert!(
+        analysis
+            .declaration_graph
+            .nodes
+            .iter()
+            .any(|node| node.key.module == "src/main.tsx" && node.name == "App")
+    );
+}
+
+#[test]
+fn resolves_reexports_star_exports_and_transitive_side_effects_conservatively() {
+    let project = TestProject::new("entry = \"src/main.tsx\"\n");
+    project.write("src/main.tsx", "import { selected, other, originNamespace } from './barrel'; import './ambiguous'; import { valueB } from './cycle-a'; import DefaultValue from './default'; import './effects'; export const result = selected + other + originNamespace.retained + valueB + DefaultValue(); export function App() { return <main>{result}</main>; }\n");
+    project.write(
+        "src/barrel.ts",
+        "export { selected } from './origin'; export * from './other'; export * as originNamespace from './origin';\n",
+    );
+    project.write(
+        "src/origin.ts",
+        "export const selected = 1; export const retained = 2;\n",
+    );
+    project.write(
+        "src/other.ts",
+        "export const selected = 3; export const other = 4;\n",
+    );
+    project.write(
+        "src/ambiguous.ts",
+        "export * from './origin'; export * from './other';\n",
+    );
+    project.write(
+        "src/cycle-a.ts",
+        "export const valueA = 1; export { valueB } from './cycle-b';\n",
+    );
+    project.write(
+        "src/cycle-b.ts",
+        "export const valueB = 2; export { valueA } from './cycle-a';\n",
+    );
+    project.write("src/default.ts", "export default () => 3;\n");
+    project.write("src/effects.ts", "globalThis.__myrid_test_effect = true;\n");
+
+    let analysis = project.analyze();
+    assert!(analysis.failures.is_empty(), "{:#?}", analysis.failures);
+    let selected = analysis
+        .declaration_graph
+        .exports
+        .iter()
+        .find(|export| export.module == "src/barrel.ts" && export.name == "selected")
+        .expect("selected re-export");
+    assert!(
+        !selected.ambiguous,
+        "an explicit re-export takes precedence over export *"
+    );
+    assert_eq!(selected.targets.len(), 1);
+    assert_eq!(selected.targets[0].module, "src/origin.ts");
+    let other = analysis
+        .declaration_graph
+        .exports
+        .iter()
+        .find(|export| export.module == "src/barrel.ts" && export.name == "other")
+        .expect("star re-export");
+    assert_eq!(other.targets.len(), 1);
+    assert_eq!(other.targets[0].module, "src/other.ts");
+    let ambiguous = analysis
+        .declaration_graph
+        .exports
+        .iter()
+        .find(|export| export.module == "src/ambiguous.ts" && export.name == "selected")
+        .expect("ambiguous star re-export");
+    assert!(ambiguous.ambiguous);
+    assert_eq!(ambiguous.targets.len(), 2);
+    let namespace = analysis
+        .declaration_graph
+        .exports
+        .iter()
+        .find(|export| export.module == "src/barrel.ts" && export.name == "originNamespace")
+        .expect("namespace re-export");
+    assert!(namespace.namespace);
+    assert!(
+        namespace
+            .targets
+            .iter()
+            .any(|target| { target.module == "src/origin.ts" && target.declaration.is_none() })
+    );
+    let default = analysis
+        .declaration_graph
+        .exports
+        .iter()
+        .find(|export| export.module == "src/default.ts" && export.name == "default")
+        .expect("default expression export");
+    assert!(
+        default
+            .targets
+            .iter()
+            .any(|target| target.declaration.is_none())
+    );
+    let cycle_export = analysis
+        .declaration_graph
+        .exports
+        .iter()
+        .find(|export| export.module == "src/cycle-a.ts" && export.name == "valueB")
+        .expect("cyclic re-export");
+    assert_eq!(cycle_export.targets[0].module, "src/cycle-b.ts");
+    assert!(
+        analysis
+            .declaration_graph
+            .effectful_modules
+            .contains(&"src/effects.ts".to_owned())
+    );
+    assert!(
+        analysis
+            .declaration_graph
+            .effectful_modules
+            .contains(&"src/main.tsx".to_owned())
+    );
+    assert!(analysis.declaration_graph.edges.iter().any(|edge| {
+        edge.from.module == "src/main.tsx"
+            && edge.to.module == "src/origin.ts"
+            && edge.to.declaration.is_some()
+    }));
+}

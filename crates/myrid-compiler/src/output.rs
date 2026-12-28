@@ -146,17 +146,37 @@ struct ManifestDuplicate {
 /// Project source boundaries are preserved. The build writes hashed JavaScript assets, an HTML
 /// shell, and `manifest.json`; it leaves unrelated files in the output directory alone.
 pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, MyridError> {
-    compile_project(project_dir.as_ref(), true).map(|(report, _, _)| report)
+    compile_project(project_dir.as_ref(), true).map(|compiled| compiled.report)
 }
 
 /// Validate the configured compiler graph and CSS without creating or changing output files.
 pub fn check_project(project_dir: impl AsRef<Path>) -> Result<CheckReport, MyridError> {
-    let (report, modules, stylesheets) = compile_project(project_dir.as_ref(), false)?;
+    let compiled = compile_project(project_dir.as_ref(), false)?;
     Ok(CheckReport {
-        entry: report.entry,
-        modules,
-        stylesheets,
+        entry: compiled.report.entry,
+        modules: compiled.modules,
+        stylesheets: compiled.stylesheets,
     })
+}
+
+/// Compile modules through the same lowering, lazy-style and preload passes as `build`, without
+/// writing files. Project analysis consumes this view so compiler-generated imports are visible.
+pub(crate) fn compile_emitted_modules(project_dir: &Path) -> Result<EmittedModules, MyridError> {
+    Ok(compile_project(project_dir, false)?.emitted)
+}
+
+#[derive(Clone, Debug, Default)]
+pub(crate) struct EmittedModules {
+    pub(crate) javascript: BTreeMap<String, String>,
+    /// Final import specifier to project module ID, including compiler-injected imports.
+    pub(crate) import_targets: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+struct CompiledProject {
+    report: BuildReport,
+    modules: usize,
+    stylesheets: usize,
+    emitted: EmittedModules,
 }
 
 /// Locate a built project output and read its public base without compiling source files.
@@ -228,10 +248,7 @@ fn valid_percent_escapes(value: &str) -> bool {
     true
 }
 
-fn compile_project(
-    project_dir: &Path,
-    emit_files: bool,
-) -> Result<(BuildReport, usize, usize), MyridError> {
+fn compile_project(project_dir: &Path, emit_files: bool) -> Result<CompiledProject, MyridError> {
     let project = discover_project(project_dir)?;
     let graph = build_graph(&project)?;
     let css_build = css::compile_project(&graph.root, &graph.stylesheets, project.mode)?;
@@ -307,8 +324,10 @@ fn compile_project(
     }
 
     let mut generated = BTreeMap::new();
+    let mut import_targets = BTreeMap::new();
     for (id, template) in &templates {
         let mut replacements = BTreeMap::new();
+        let mut targets = BTreeMap::new();
         for dependency in module_dependencies(&graph, id) {
             let target_path = asset_paths
                 .get(dependency)
@@ -318,6 +337,10 @@ fn compile_project(
                 .expect("compiled module has a generated asset path");
             let specifier = relative_asset_url(importer_path, target_path);
             replacements.insert(import_placeholder(dependency), specifier);
+            targets.insert(
+                relative_asset_url(importer_path, target_path),
+                dependency.clone(),
+            );
         }
         let source_path = graph
             .modules
@@ -326,6 +349,7 @@ fn compile_project(
             .unwrap_or_else(|| Path::new("@myrid/runtime"));
         let javascript = rewrite_import_specifiers(source_path, template, &replacements)?;
         generated.insert(id.clone(), javascript);
+        import_targets.insert(id.clone(), targets);
     }
 
     let mut entry_assets = BTreeMap::new();
@@ -544,8 +568,8 @@ fn compile_project(
         .map(|path| project.output_path.join(path));
     let javascript_path = project.output_path.join(primary_asset);
 
-    Ok((
-        BuildReport {
+    Ok(CompiledProject {
+        report: BuildReport {
             entry: project.entry_path,
             output_dir: project.output_path,
             javascript: javascript_path,
@@ -554,9 +578,13 @@ fn compile_project(
             runtime,
             entrypoints,
         },
-        graph.modules.len(),
-        css_build.stylesheets.len(),
-    ))
+        modules: graph.modules.len(),
+        stylesheets: css_build.stylesheets.len(),
+        emitted: EmittedModules {
+            javascript: generated,
+            import_targets,
+        },
+    })
 }
 
 fn delivery_mode_name(mode: crate::config::DeliveryMode) -> &'static str {

@@ -156,7 +156,7 @@ fn resolves_scoped_exports_browser_conditions_nested_dependencies_and_lazy_impor
             .as_array()
             .unwrap()
             .iter()
-            .any(|module| module["id"] == "node_modules/@scope/core/import.mjs")
+            .all(|module| module["id"] != "node_modules/@scope/core/import.mjs")
     );
     assert!(
         manifest["modules"]

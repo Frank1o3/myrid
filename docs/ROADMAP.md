@@ -220,13 +220,15 @@ D-025 records the five-package ownership model and compiler embedding boundary.
 
 ## Milestone 12 — Analyzer and production optimization
 
-**Status:** In progress. Step 1 adds final emitted-code analysis, cross-module export resolution,
-declaration dependencies, and conservative side-effect classification. Steps 2–5 remain pending.
+**Status:** In progress. Steps 1–2 add final emitted-code analysis, cross-module export resolution,
+declaration dependencies, conservative side-effect classification, and build-time declaration and
+module shaking. Steps 3–5 remain pending.
 
 - [x] Resolve exports and re-exports across the final emitted module graph and build an explicit
       declaration dependency graph, including compiler-injected imports.
 - [x] Classify top-level effects conservatively and document the narrow known-pure initializer set.
-- [ ] Shake unused declarations and modules while preserving uncertain behavior.
+- [x] Shake unused declarations and modules while preserving uncertain behavior; verify injected
+      JSX, lazy-style, and preload imports survive when used.
 - [ ] Emit one shaken shared ESM asset per used first-party package.
 - [ ] Add function, call graph, escape, and property analyses for safe follow-on optimizations.
 - [ ] Minify emitted JavaScript and measure deterministic output size changes.

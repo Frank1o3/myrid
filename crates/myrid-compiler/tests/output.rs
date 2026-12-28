@@ -177,6 +177,75 @@ fn emits_local_typescript_and_tsx_dependencies_as_separate_modules() {
 }
 
 #[test]
+fn shakes_unused_exports_modules_and_import_bindings_but_keeps_side_effects() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "import { chosen } from './barrel'; import { unused } from './unused'; import './effect'; function App() { return <main>{chosen}</main>; } const deadLocal = 99;",
+    );
+    project.write(
+        "src/barrel.ts",
+        "export { chosen } from './origin'; export * from './spare';",
+    );
+    project.write(
+        "src/origin.ts",
+        "const keptHelper = 1; export const chosen = keptHelper; export const deadExport = 2; const deadPrivate = 3;",
+    );
+    project.write("src/spare.ts", "export const unusedStar = 4;");
+    project.write("src/unused.ts", "export const unused = 5;");
+    project.write(
+        "src/effect.ts",
+        "globalThis.__myrid_tree_shake_effect = true; export const unusedValue = 6;",
+    );
+
+    let report = build_project(&project.0).expect("build shaken project");
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
+            .expect("parse manifest");
+    let modules = manifest["modules"].as_array().expect("manifest modules");
+    let ids = modules
+        .iter()
+        .filter_map(|module| module["id"].as_str())
+        .collect::<Vec<_>>();
+    assert!(ids.contains(&"src/barrel.ts"));
+    assert!(ids.contains(&"src/origin.ts"));
+    assert!(ids.contains(&"src/effect.ts"));
+    assert!(!ids.contains(&"src/spare.ts"));
+    assert!(!ids.contains(&"src/unused.ts"));
+
+    let origin = modules
+        .iter()
+        .find(|module| module["id"] == "src/origin.ts")
+        .expect("origin module");
+    let origin_js = fs::read_to_string(
+        project
+            .0
+            .join("dist")
+            .join(origin["file"].as_str().expect("origin file")),
+    )
+    .expect("read origin module");
+    assert!(origin_js.contains("chosen"));
+    assert!(origin_js.contains("keptHelper"));
+    assert!(!origin_js.contains("deadExport"));
+    assert!(!origin_js.contains("deadPrivate"));
+
+    let main = fs::read_to_string(&report.javascript).expect("read app module");
+    assert!(!main.contains("./modules/src/unused.ts."));
+    assert!(main.contains("./modules/src/effect.ts."));
+    assert!(!main.contains("deadLocal"));
+    assert!(
+        modules
+            .iter()
+            .find(|module| module["id"] == "src/main.tsx")
+            .expect("main module")["dependencies"]
+            .as_array()
+            .expect("dependency list")
+            .iter()
+            .all(|dependency| dependency != "src/unused.ts")
+    );
+}
+
+#[test]
 fn type_only_declaration_modules_are_analyzed_without_becoming_build_dependencies() {
     let project = TestDirectory::new();
     project.write(
@@ -208,7 +277,7 @@ fn emits_literal_dynamic_imports_as_separate_manifest_edges() {
     let project = TestDirectory::new();
     project.write(
         "src/main.tsx",
-        "const load = () => import('./pages/Dashboard'); function App() { return <main />; } export { load };",
+        "const load = () => import('./pages/Dashboard'); function App() { return <main onClick={() => {}}>{load}</main>; } export { load };",
     );
     project.write(
         "src/pages/Dashboard.tsx",
@@ -219,12 +288,53 @@ fn emits_literal_dynamic_imports_as_separate_manifest_edges() {
     let app = fs::read_to_string(&report.javascript).expect("read app module");
     assert!(app.contains("import(\"./modules/src/pages/Dashboard."));
     assert!(app.contains("scheduleModulePreloads"));
-    assert!(app.contains("/assets/modules/src/pages/Dashboard."));
     assert!(app.contains("loadModuleWithStyles"));
+    assert!(app.contains("insert"));
+    assert!(app.contains("listen"));
+    assert!(app.contains("/assets/modules/src/pages/Dashboard."));
     assert!(app.contains("/assets/styles/"));
     let manifest: Value =
         serde_json::from_str(&fs::read_to_string(&report.manifest).expect("read manifest"))
             .expect("parse manifest");
+    let preload_call = app
+        .split_once("__myridScheduleModulePreloads(")
+        .expect("compiler-injected preload call")
+        .1
+        .split_once(';')
+        .expect("preload call terminator")
+        .0;
+    let preload_urls = preload_call
+        .split('"')
+        .filter(|value| value.starts_with("/assets/"))
+        .collect::<Vec<_>>();
+    for url in preload_urls.iter().filter(|url| url.ends_with(".js")) {
+        assert!(
+            manifest["modules"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|module| {
+                    module["file"]
+                        .as_str()
+                        .is_some_and(|file| format!("/{file}") == **url)
+                }),
+            "preload references an un-emitted shaken module: {url}"
+        );
+    }
+    for url in preload_urls.iter().filter(|url| url.ends_with(".css")) {
+        assert!(
+            manifest["stylesheets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|sheet| {
+                    sheet["file"]
+                        .as_str()
+                        .is_some_and(|file| format!("/{file}") == **url)
+                }),
+            "preload references an un-emitted stylesheet: {url}"
+        );
+    }
     let main = manifest["modules"]
         .as_array()
         .unwrap()
@@ -237,6 +347,28 @@ fn emits_literal_dynamic_imports_as_separate_manifest_edges() {
         serde_json::json!(["src/pages/Dashboard.tsx"])
     );
     assert_eq!(main["stylesheets"], serde_json::json!([]));
+    let runtime_helpers = [
+        "@myrid/runtime/insert.js",
+        "@myrid/runtime/events.js",
+        "@myrid/runtime/stylesheets.js",
+        "@myrid/runtime/preload.js",
+    ];
+    for helper in runtime_helpers {
+        let module = manifest["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|module| module["id"] == helper)
+            .unwrap_or_else(|| panic!("compiler-injected helper module {helper} was shaken"));
+        let javascript = fs::read_to_string(
+            project
+                .0
+                .join("dist")
+                .join(module["file"].as_str().unwrap()),
+        )
+        .expect("read retained compiler helper");
+        assert!(javascript.contains("export function"));
+    }
     let dashboard = manifest["modules"]
         .as_array()
         .unwrap()

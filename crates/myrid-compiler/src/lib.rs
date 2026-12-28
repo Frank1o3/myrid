@@ -10,6 +10,7 @@ mod module;
 mod npm;
 mod output;
 mod project_analysis;
+mod shake;
 mod tsx;
 
 pub use error::{MyridError, SourceLocation};

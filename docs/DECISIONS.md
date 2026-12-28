@@ -382,6 +382,12 @@ destructuring, and unsupported syntax remain effectful or unknown until separate
 These rules assume standard, unmodified language intrinsics and do not treat user-defined globals
 as pure.
 
+Production builds use the declaration graph to remove unused project and package declarations,
+export bindings, and modules. Entry modules, dynamic-import targets, used exports, and modules with
+effectful or unknown evaluation remain. The analyzer and `myrid check` inspect the complete lowered
+graph before shaking, including compiler-injected JSX, lazy-style, and preload imports; `myrid build`
+shakes that same lowered output before writing assets and the manifest.
+
 The pre-optimization production baseline, built from isolated project copies on 2026-12-27, is:
 
 | Project | JavaScript modules | JavaScript bytes | CSS files | CSS bytes |

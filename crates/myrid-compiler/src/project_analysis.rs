@@ -137,7 +137,7 @@ struct ImportedBinding {
     namespace: bool,
 }
 
-fn build_declaration_graph(
+pub(crate) fn build_declaration_graph(
     analyses: &BTreeMap<String, ModuleAnalysis>,
     import_targets: &BTreeMap<String, BTreeMap<String, String>>,
     entrypoints: &BTreeMap<String, String>,
@@ -365,6 +365,28 @@ fn build_declaration_graph(
             if let Some(target) = import_targets
                 .get(module)
                 .and_then(|targets| targets.get(&import.source))
+            {
+                edges.insert(DeclarationDependency {
+                    from: init.clone(),
+                    to: DeclarationKey {
+                        module: target.clone(),
+                        declaration: None,
+                    },
+                    kind: DeclarationDependencyKind::ModuleEvaluation,
+                });
+            }
+        }
+        for export in analysis
+            .exports
+            .iter()
+            .filter(|export| matches!(export.kind, ExportKind::Reexport | ExportKind::ExportAll))
+        {
+            let Some(source) = export.source.as_ref() else {
+                continue;
+            };
+            if let Some(target) = import_targets
+                .get(module)
+                .and_then(|targets| targets.get(source))
             {
                 edges.insert(DeclarationDependency {
                     from: init.clone(),

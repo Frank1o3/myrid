@@ -16,12 +16,13 @@ use crate::{
     module::{
         compile_typescript_module, rewrite_dynamic_imports_with_styles, rewrite_import_specifiers,
     },
+    shake::shake_project_graph,
     tsx::compile_tsx_with_imports,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-const RUNTIME_PLACEHOLDER: &str = "myrid-internal:runtime";
+pub(crate) const RUNTIME_PLACEHOLDER: &str = "myrid-internal:runtime";
 
 /// Details about files written by [`build_project`].
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -146,12 +147,12 @@ struct ManifestDuplicate {
 /// Project source boundaries are preserved. The build writes hashed JavaScript assets, an HTML
 /// shell, and `manifest.json`; it leaves unrelated files in the output directory alone.
 pub fn build_project(project_dir: impl AsRef<Path>) -> Result<BuildReport, MyridError> {
-    compile_project(project_dir.as_ref(), true).map(|compiled| compiled.report)
+    compile_project(project_dir.as_ref(), true, true).map(|compiled| compiled.report)
 }
 
 /// Validate the configured compiler graph and CSS without creating or changing output files.
 pub fn check_project(project_dir: impl AsRef<Path>) -> Result<CheckReport, MyridError> {
-    let compiled = compile_project(project_dir.as_ref(), false)?;
+    let compiled = compile_project(project_dir.as_ref(), false, false)?;
     Ok(CheckReport {
         entry: compiled.report.entry,
         modules: compiled.modules,
@@ -162,7 +163,7 @@ pub fn check_project(project_dir: impl AsRef<Path>) -> Result<CheckReport, Myrid
 /// Compile modules through the same lowering, lazy-style and preload passes as `build`, without
 /// writing files. Project analysis consumes this view so compiler-generated imports are visible.
 pub(crate) fn compile_emitted_modules(project_dir: &Path) -> Result<EmittedModules, MyridError> {
-    Ok(compile_project(project_dir, false)?.emitted)
+    Ok(compile_project(project_dir, false, false)?.emitted)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -248,10 +249,14 @@ fn valid_percent_escapes(value: &str) -> bool {
     true
 }
 
-fn compile_project(project_dir: &Path, emit_files: bool) -> Result<CompiledProject, MyridError> {
+fn compile_project(
+    project_dir: &Path,
+    emit_files: bool,
+    shake: bool,
+) -> Result<CompiledProject, MyridError> {
     let project = discover_project(project_dir)?;
-    let graph = build_graph(&project)?;
-    let css_build = css::compile_project(&graph.root, &graph.stylesheets, project.mode)?;
+    let mut graph = build_graph(&project)?;
+    let mut css_build = css::compile_project(&graph.root, &graph.stylesheets, project.mode)?;
     let mut templates = BTreeMap::new();
     for (id, module) in &graph.modules {
         let javascript = if module.is_css_module {
@@ -280,8 +285,6 @@ fn compile_project(project_dir: &Path, emit_files: bool) -> Result<CompiledProje
         templates.insert(id.clone(), javascript);
     }
     rewrite_lazy_styles(&graph, &css_build, &project.base, &mut templates)?;
-    let has_runtime = templates.contains_key(RUNTIME_MODULE_ID);
-
     let placeholder_asset_paths = templates
         .keys()
         .map(|id| (id.clone(), module_asset_path(id, "preload", &graph)))
@@ -302,7 +305,39 @@ fn compile_project(project_dir: &Path, emit_files: bool) -> Result<CompiledProje
                 .get_mut(app_id)
                 .expect("app module template exists")
                 .push_str(&placeholder_call);
-            preload_template = Some((app_id.clone(), placeholder_call, mode.to_owned()));
+            preload_template = Some((app_id.clone(), mode.to_owned()));
+        }
+    }
+
+    if shake {
+        shake_project_graph(&mut graph, &mut templates, &mut css_build)?;
+        if let Some((app_id, mode)) = &preload_template {
+            let placeholder_asset_paths = templates
+                .keys()
+                .map(|id| (id.clone(), module_asset_path(id, "preload", &graph)))
+                .collect::<BTreeMap<_, _>>();
+            let (lazy_modules, lazy_stylesheets) = lazy_preload_assets(
+                &graph,
+                app_id,
+                &css_build,
+                &placeholder_asset_paths,
+                &project.base,
+            );
+            let statement = render_preload_statement(&lazy_modules, &lazy_stylesheets, mode);
+            let app_template = templates
+                .get_mut(app_id)
+                .expect("app module template exists after shaking");
+            if !replace_preload_invocation(app_template, &statement) {
+                return Err(MyridError::config(
+                    graph
+                        .modules
+                        .get(app_id)
+                        .map(|module| module.path.as_path())
+                        .unwrap_or_else(|| Path::new(app_id)),
+                    None,
+                    "could not update compiler-injected lazy preload call after tree shaking",
+                ));
+            }
         }
     }
 
@@ -313,15 +348,27 @@ fn compile_project(project_dir: &Path, emit_files: bool) -> Result<CompiledProje
         asset_paths.insert(id.clone(), module_asset_path(id, hash, &graph));
     }
 
-    if let Some((app_id, placeholder_call, mode)) = preload_template {
+    if let Some((app_id, mode)) = preload_template {
         let (lazy_modules, lazy_stylesheets) =
             lazy_preload_assets(&graph, &app_id, &css_build, &asset_paths, &project.base);
-        let preload_call = render_preload_call(&lazy_modules, &lazy_stylesheets, &mode);
+        let preload_statement = render_preload_statement(&lazy_modules, &lazy_stylesheets, &mode);
         let app_template = templates
             .get_mut(&app_id)
             .expect("app module template exists");
-        *app_template = app_template.replacen(&placeholder_call, &preload_call, 1);
+        if !replace_preload_invocation(app_template, &preload_statement) {
+            return Err(MyridError::config(
+                graph
+                    .modules
+                    .get(&app_id)
+                    .map(|module| module.path.as_path())
+                    .unwrap_or_else(|| Path::new(&app_id)),
+                None,
+                "could not update compiler-injected lazy preload call with hashed asset paths",
+            ));
+        }
     }
+
+    let has_runtime = templates.contains_key(RUNTIME_MODULE_ID);
 
     let mut generated = BTreeMap::new();
     let mut import_targets = BTreeMap::new();
@@ -597,10 +644,65 @@ fn delivery_mode_name(mode: crate::config::DeliveryMode) -> &'static str {
 
 fn render_preload_call(lazy_modules: &[String], lazy_stylesheets: &[String], mode: &str) -> String {
     format!(
-        "\nimport {{ scheduleModulePreloads as __myridScheduleModulePreloads }} from \"{RUNTIME_PLACEHOLDER}\";\n__myridScheduleModulePreloads({},{},\"{mode}\");\n",
+        "\nimport {{ scheduleModulePreloads as __myridScheduleModulePreloads }} from \"{RUNTIME_PLACEHOLDER}\";\n{}\n",
+        render_preload_statement(lazy_modules, lazy_stylesheets, mode),
+    )
+}
+
+fn render_preload_statement(
+    lazy_modules: &[String],
+    lazy_stylesheets: &[String],
+    mode: &str,
+) -> String {
+    format!(
+        "__myridScheduleModulePreloads({},{},\"{mode}\");",
         serde_json::to_string(lazy_modules).expect("serialize lazy module URLs"),
         serde_json::to_string(lazy_stylesheets).expect("serialize lazy stylesheet URLs"),
     )
+}
+
+fn replace_preload_invocation(source: &mut String, statement: &str) -> bool {
+    const INVOCATION: &str = "__myridScheduleModulePreloads(";
+    let Some(start) = source.rfind(INVOCATION) else {
+        return false;
+    };
+    let open = start + INVOCATION.len() - 1;
+    let mut depth = 0_usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut end = None;
+    for (offset, character) in source[open..].char_indices() {
+        let index = open + offset;
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if character == '\\' {
+                escaped = true;
+            } else if character == '"' {
+                quoted = false;
+            }
+            continue;
+        }
+        if character == '"' {
+            quoted = true;
+        } else if character == '(' {
+            depth += 1;
+        } else if character == ')' {
+            depth = depth.saturating_sub(1);
+            if depth == 0 {
+                end = Some(index + character.len_utf8());
+                break;
+            }
+        }
+    }
+    let Some(mut end) = end else {
+        return false;
+    };
+    if source[end..].starts_with(';') {
+        end += 1;
+    }
+    source.replace_range(start..end, statement);
+    true
 }
 
 fn placeholder_imports(dependencies: &[DependencyEdge]) -> BTreeMap<String, String> {
@@ -616,7 +718,7 @@ fn placeholder_imports(dependencies: &[DependencyEdge]) -> BTreeMap<String, Stri
         .collect()
 }
 
-fn import_placeholder(target: &str) -> String {
+pub(crate) fn import_placeholder(target: &str) -> String {
     if target == RUNTIME_MODULE_ID {
         RUNTIME_PLACEHOLDER.to_owned()
     } else {

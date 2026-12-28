@@ -209,6 +209,8 @@ implemented. Literal relative dynamic imports remain native `import()` expressio
 separate graph edges. Variable dynamic imports receive source-located diagnostics. Type-only imports are stripped by Oxc and do not become browser graph
 edges, but local type-only paths are still checked against the project root. Imports of type-only
 symbols without the `type` keyword remain graph edges until export-level analysis is added.
+`myrid analyze` follows validated type-only imports through a separate analysis traversal so
+reachable declaration modules appear in its report; those modules remain absent from browser builds.
 
 Additional named entries can be declared alongside the primary `entry` in `myrid.toml`. The HTML
 shell loads only `app`; other entries are independent ESM entry files available through the

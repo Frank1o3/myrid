@@ -177,6 +177,33 @@ fn emits_local_typescript_and_tsx_dependencies_as_separate_modules() {
 }
 
 #[test]
+fn type_only_declaration_modules_are_analyzed_without_becoming_build_dependencies() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "import type { Shape } from './types'; export const shape: Shape = { value: 1 }; export function App() { return <main>{shape.value}</main>; }",
+    );
+    project.write(
+        "src/types.d.ts",
+        "export interface Shape { value: number; }",
+    );
+
+    let report = build_project(&project.0).expect("build type-only import");
+    let manifest: Value = serde_json::from_str(
+        &fs::read_to_string(&report.manifest).expect("read generated manifest"),
+    )
+    .expect("parse generated manifest");
+    let modules = manifest["modules"].as_array().expect("manifest modules");
+
+    assert!(modules.iter().any(|module| module["id"] == "src/main.tsx"));
+    assert!(
+        !modules
+            .iter()
+            .any(|module| module["id"] == "src/types.d.ts")
+    );
+}
+
+#[test]
 fn emits_literal_dynamic_imports_as_separate_manifest_edges() {
     let project = TestDirectory::new();
     project.write(
@@ -227,6 +254,94 @@ fn emits_literal_dynamic_imports_as_separate_manifest_edges() {
             .iter()
             .all(|file| !file.as_str().unwrap().contains("Dashboard"))
     );
+}
+
+#[test]
+fn lazy_preload_injection_keeps_the_app_fingerprint_sensitive_to_static_dependencies() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "import { message } from './message'; const load = () => import('./lazy'); export function App() { return <main>{message}</main>; } export { load };",
+    );
+    project.write("src/message.ts", "export const message = 'first';");
+    project.write("src/lazy.ts", "export const lazy = true;");
+
+    let first = build_project(&project.0).expect("build initial project");
+    let first_javascript = fs::read_to_string(&first.javascript).expect("read initial app");
+    let first_manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&first.manifest).expect("read initial manifest"))
+            .expect("parse initial manifest");
+    let first_app_hash = first_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/main.tsx")
+        .unwrap()["sha256"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    project.write("src/message.ts", "export const message = 'second';");
+    let second = build_project(&project.0).expect("build changed static dependency");
+    let second_javascript = fs::read_to_string(&second.javascript).expect("read changed app");
+    let second_manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&second.manifest).expect("read changed manifest"))
+            .expect("parse changed manifest");
+    let second_app_hash = second_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/main.tsx")
+        .unwrap()["sha256"]
+        .as_str()
+        .unwrap();
+
+    assert_ne!(first_javascript, second_javascript);
+    assert_ne!(first.javascript, second.javascript);
+    assert_ne!(first_app_hash, second_app_hash);
+}
+
+#[test]
+fn preload_changes_rehash_static_importers_in_an_app_cycle() {
+    let project = TestDirectory::new();
+    project.write(
+        "src/main.tsx",
+        "export const marker = 'app'; import { helper } from './cycle'; const load = () => import('./lazy'); export function App() { return <main>{helper}</main>; } export { load };",
+    );
+    project.write(
+        "src/cycle.ts",
+        "import { marker } from './main'; export const helper = marker;",
+    );
+    project.write("src/lazy.ts", "export const lazy = true;");
+
+    let first = build_project(&project.0).expect("build adaptive project");
+    let first_manifest: Value =
+        serde_json::from_str(&fs::read_to_string(&first.manifest).expect("read adaptive manifest"))
+            .expect("parse adaptive manifest");
+    project.write(
+        "myrid.toml",
+        "entry = \"src/main.tsx\"\n[build]\ndelivery = \"progressive\"\n",
+    );
+    let second = build_project(&project.0).expect("build progressive project");
+    let second_manifest: Value = serde_json::from_str(
+        &fs::read_to_string(&second.manifest).expect("read progressive manifest"),
+    )
+    .expect("parse progressive manifest");
+    let first_module = first_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/cycle.ts")
+        .unwrap();
+    let second_module = second_manifest["modules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|module| module["id"] == "src/cycle.ts")
+        .unwrap();
+
+    assert_ne!(first_module["file"], second_module["file"]);
+    assert_ne!(first_module["sha256"], second_module["sha256"]);
 }
 
 #[test]

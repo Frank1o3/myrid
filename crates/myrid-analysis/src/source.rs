@@ -122,15 +122,33 @@ impl SourceSpan {
 /// Computes a one-based source location for a byte offset.
 ///
 /// Offsets past the end of `source` are clamped to its length, and offsets inside a multi-byte
-/// character are moved back to that character's boundary.
+/// character are moved back to that character's boundary. CR, LF, CRLF, U+2028, and U+2029 are
+/// recognized as line terminators.
 pub fn source_location(source: &str, offset: usize) -> SourceLocation {
     let mut bounded_offset = offset.min(source.len());
     while !source.is_char_boundary(bounded_offset) {
         bounded_offset -= 1;
     }
     let prefix = &source[..bounded_offset];
-    let line = prefix.bytes().filter(|byte| *byte == b'\n').count() + 1;
-    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let mut line = 1;
+    let mut line_start = 0;
+    let mut characters = prefix.char_indices().peekable();
+    while let Some((offset, character)) = characters.next() {
+        let terminator_end = match character {
+            '\r' => match characters.peek() {
+                Some((next_offset, '\n')) => {
+                    let end = next_offset + '\n'.len_utf8();
+                    characters.next();
+                    end
+                }
+                _ => offset + character.len_utf8(),
+            },
+            '\n' | '\u{2028}' | '\u{2029}' => offset + character.len_utf8(),
+            _ => continue,
+        };
+        line += 1;
+        line_start = terminator_end;
+    }
     let column = source[line_start..bounded_offset].chars().count() + 1;
     SourceLocation { line, column }
 }
@@ -193,6 +211,17 @@ mod tests {
         assert_eq!(span.start_location, SourceLocation { line: 3, column: 1 });
         assert_eq!(span.end_location, SourceLocation { line: 3, column: 4 });
         assert_eq!(span.len(), 5);
+    }
+
+    #[test]
+    fn treats_classic_carriage_returns_as_line_breaks() {
+        for source in ["first\rsecond", "first\r\nsecond", "first\u{2028}second"] {
+            assert_eq!(
+                source_location(source, source.find("second").expect("find second line")),
+                SourceLocation { line: 2, column: 1 },
+                "source: {source:?}"
+            );
+        }
     }
 
     #[test]

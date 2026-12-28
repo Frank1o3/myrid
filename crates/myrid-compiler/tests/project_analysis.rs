@@ -262,8 +262,8 @@ fn analyzes_multiple_modules_with_imports_exports_and_source_kinds() {
             "src/legacy.js",
             "src/main.tsx",
             "src/modern.mjs",
-            "src/types.d.ts",
             "src/typed.ts",
+            "src/types.d.ts",
             "src/view.tsx",
         ]
     );

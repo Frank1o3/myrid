@@ -169,6 +169,10 @@ explicit `.js` and `.jsx` project specifiers map to TypeScript source equivalent
 paths must remain inside the project root. Value-position imports of type-only symbols without the
 `type` keyword remain graph edges until export-level analysis is added.
 
+`myrid analyze` follows resolved type-only imports through an analysis-only traversal so declaration
+modules are included in project reports. These references do not become browser graph dependencies
+or emitted assets.
+
 The initial Milestone 4 boundary resolved only relative paths and named first-party modules.
 Milestone 10 decision D-024 extends that boundary with constrained installed browser-ESM package
 resolution. This first slice uses exact `exports` keys and `browser`/`import`/`default` conditions,

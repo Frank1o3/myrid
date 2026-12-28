@@ -317,7 +317,7 @@ fn module_entrypoints(graph: &ProjectGraph) -> BTreeMap<String, Vec<String>> {
             };
             if !module.is_css_module {
                 entrypoints
-                    .entry(module_id)
+                    .entry(module_id.clone())
                     .or_default()
                     .push(entry_name.clone());
             }
@@ -327,6 +327,14 @@ fn module_entrypoints(graph: &ProjectGraph) -> BTreeMap<String, Vec<String>> {
                     .iter()
                     .filter(|edge| edge.kind == DependencyKind::Module)
                     .map(|edge| edge.target.clone()),
+            );
+            pending.extend(
+                graph
+                    .analysis_dependencies
+                    .get(&module_id)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
             );
         }
     }

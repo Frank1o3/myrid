@@ -12,6 +12,96 @@ const RUNTIME_JSX_TYPES: &str = include_str!("../../../../packages/myrid-runtime
 const RUNTIME_ASSET_TYPES: &str =
     include_str!("../../../../packages/myrid-runtime/types/assets.d.ts");
 const LICENSE: &str = include_str!("../../../../LICENSE");
+const RUNTIME_MODULES: &[(&str, &str)] = &[
+    (
+        "async-view.js",
+        include_str!("../../../../packages/myrid-runtime/src/async-view.js"),
+    ),
+    (
+        "boundary.js",
+        include_str!("../../../../packages/myrid-runtime/src/boundary.js"),
+    ),
+    (
+        "children.js",
+        include_str!("../../../../packages/myrid-runtime/src/children.js"),
+    ),
+    (
+        "component.js",
+        include_str!("../../../../packages/myrid-runtime/src/component.js"),
+    ),
+    (
+        "computed.js",
+        include_str!("../../../../packages/myrid-runtime/src/computed.js"),
+    ),
+    (
+        "context.js",
+        include_str!("../../../../packages/myrid-runtime/src/context.js"),
+    ),
+    (
+        "disposal.js",
+        include_str!("../../../../packages/myrid-runtime/src/disposal.js"),
+    ),
+    (
+        "dom.js",
+        include_str!("../../../../packages/myrid-runtime/src/dom.js"),
+    ),
+    (
+        "effect.js",
+        include_str!("../../../../packages/myrid-runtime/src/effect.js"),
+    ),
+    (
+        "errors.js",
+        include_str!("../../../../packages/myrid-runtime/src/errors.js"),
+    ),
+    (
+        "events.js",
+        include_str!("../../../../packages/myrid-runtime/src/events.js"),
+    ),
+    (
+        "insert.js",
+        include_str!("../../../../packages/myrid-runtime/src/insert.js"),
+    ),
+    (
+        "owner.js",
+        include_str!("../../../../packages/myrid-runtime/src/owner.js"),
+    ),
+    (
+        "preload.js",
+        include_str!("../../../../packages/myrid-runtime/src/preload.js"),
+    ),
+    (
+        "props.js",
+        include_str!("../../../../packages/myrid-runtime/src/props.js"),
+    ),
+    (
+        "provider.js",
+        include_str!("../../../../packages/myrid-runtime/src/provider.js"),
+    ),
+    (
+        "reactivity.js",
+        include_str!("../../../../packages/myrid-runtime/src/reactivity.js"),
+    ),
+    (
+        "render.js",
+        include_str!("../../../../packages/myrid-runtime/src/render.js"),
+    ),
+    (
+        "resource.js",
+        include_str!("../../../../packages/myrid-runtime/src/resource.js"),
+    ),
+    (
+        "scheduler.js",
+        include_str!("../../../../packages/myrid-runtime/src/scheduler.js"),
+    ),
+    (
+        "signal.js",
+        include_str!("../../../../packages/myrid-runtime/src/signal.js"),
+    ),
+    (
+        "stylesheets.js",
+        include_str!("../../../../packages/myrid-runtime/src/stylesheets.js"),
+    ),
+];
 
 pub(crate) fn init(project_name: Option<&OsStr>) -> Result<PathBuf, String> {
     let current = env::current_dir()
@@ -112,7 +202,7 @@ fn npm_package_name(value: &str) -> String {
 }
 
 fn scaffold_files(package_name: &str) -> Vec<(PathBuf, String)> {
-    vec![
+    let mut files = vec![
         (
             PathBuf::from("myrid.toml"),
             "entry = \"frontend/main.tsx\"\noutput = \"dist\"\n".to_owned(),
@@ -252,7 +342,14 @@ export {};
             PathBuf::from("vendor/myrid-runtime/LICENSE"),
             LICENSE.to_owned(),
         ),
-    ]
+    ];
+    files.extend(RUNTIME_MODULES.iter().map(|(name, source)| {
+        (
+            PathBuf::from(format!("vendor/myrid-runtime/src/{name}")),
+            (*source).to_owned(),
+        )
+    }));
+    files
 }
 
 fn preflight_files(root: &Path, files: &[(PathBuf, String)]) -> Result<(), String> {
@@ -345,12 +442,16 @@ fn remove_created_files(paths: &[PathBuf]) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use std::{
         ffi::OsStr,
         fs,
         path::PathBuf,
         sync::atomic::{AtomicU64, Ordering},
     };
+
+    use myrid_compiler::analysis::{SourceKind, analyze_module};
 
     use super::initialize_at;
 
@@ -402,6 +503,47 @@ mod tests {
         assert!(package.contains("\"@myrid/runtime\": \"file:vendor/myrid-runtime\""));
         assert!(!package.contains("@myrid/router"));
         assert!(!project.join("package-lock.json").exists());
+
+        let mut pending = vec![PathBuf::from("vendor/myrid-runtime/src/index.js")];
+        let mut visited = BTreeSet::new();
+        while let Some(module_path) = pending.pop() {
+            if !visited.insert(module_path.clone()) {
+                continue;
+            }
+            let source = fs::read_to_string(project.join(&module_path)).unwrap_or_else(|error| {
+                panic!("read vendored module `{}`: {error}", module_path.display())
+            });
+            let analysis =
+                analyze_module(&source, SourceKind::JavaScript).unwrap_or_else(|error| {
+                    panic!(
+                        "analyze vendored module `{}`: {error}",
+                        module_path.display()
+                    )
+                });
+            let dependencies = analysis
+                .imports
+                .iter()
+                .map(|import| import.source.as_str())
+                .chain(
+                    analysis
+                        .exports
+                        .iter()
+                        .filter_map(|export| export.source.as_deref()),
+                );
+            for specifier in dependencies.filter(|specifier| specifier.starts_with('.')) {
+                let dependency = module_path
+                    .parent()
+                    .expect("runtime source module has a parent")
+                    .join(specifier);
+                assert!(
+                    project.join(&dependency).is_file(),
+                    "vendored runtime module `{}` imports missing `{}`",
+                    module_path.display(),
+                    dependency.display()
+                );
+                pending.push(dependency);
+            }
+        }
     }
 
     #[test]

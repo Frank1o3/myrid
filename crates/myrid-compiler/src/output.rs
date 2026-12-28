@@ -265,6 +265,30 @@ fn compile_project(
     rewrite_lazy_styles(&graph, &css_build, &project.base, &mut templates)?;
     let has_runtime = templates.contains_key(RUNTIME_MODULE_ID);
 
+    let placeholder_asset_paths = templates
+        .keys()
+        .map(|id| (id.clone(), module_asset_path(id, "preload", &graph)))
+        .collect::<BTreeMap<_, _>>();
+    let mut preload_template = None;
+    if let Some(app_id) = graph.entrypoints.get("app") {
+        let (lazy_modules, lazy_stylesheets) = lazy_preload_assets(
+            &graph,
+            app_id,
+            &css_build,
+            &placeholder_asset_paths,
+            &project.base,
+        );
+        if !lazy_modules.is_empty() || !lazy_stylesheets.is_empty() {
+            let mode = delivery_mode_name(project.delivery);
+            let placeholder_call = render_preload_call(&lazy_modules, &lazy_stylesheets, mode);
+            templates
+                .get_mut(app_id)
+                .expect("app module template exists")
+                .push_str(&placeholder_call);
+            preload_template = Some((app_id.clone(), placeholder_call, mode.to_owned()));
+        }
+    }
+
     let hashes = content_hashes(&graph, &templates);
     let mut asset_paths = BTreeMap::new();
     for id in templates.keys() {
@@ -272,32 +296,14 @@ fn compile_project(
         asset_paths.insert(id.clone(), module_asset_path(id, hash, &graph));
     }
 
-    if let Some(app_id) = graph.entrypoints.get("app") {
+    if let Some((app_id, placeholder_call, mode)) = preload_template {
         let (lazy_modules, lazy_stylesheets) =
-            lazy_preload_assets(&graph, app_id, &css_build, &asset_paths, &project.base);
-        if !lazy_modules.is_empty() || !lazy_stylesheets.is_empty() {
-            let mode = match project.delivery {
-                crate::config::DeliveryMode::Adaptive => "adaptive",
-                crate::config::DeliveryMode::Eager => "eager",
-                crate::config::DeliveryMode::Progressive => "progressive",
-            };
-            let preload_call = format!(
-                "\nimport {{ scheduleModulePreloads as __myridScheduleModulePreloads }} from \"{RUNTIME_PLACEHOLDER}\";\n__myridScheduleModulePreloads({},{},\"{mode}\");\n",
-                serde_json::to_string(&lazy_modules).expect("serialize lazy module URLs"),
-                serde_json::to_string(&lazy_stylesheets).expect("serialize lazy stylesheet URLs"),
-            );
-            templates
-                .get_mut(app_id)
-                .expect("app module template exists")
-                .push_str(&preload_call);
-            let app_hash = sha256(
-                templates
-                    .get(app_id)
-                    .expect("app template exists")
-                    .as_bytes(),
-            );
-            asset_paths.insert(app_id.clone(), module_asset_path(app_id, &app_hash, &graph));
-        }
+            lazy_preload_assets(&graph, &app_id, &css_build, &asset_paths, &project.base);
+        let preload_call = render_preload_call(&lazy_modules, &lazy_stylesheets, &mode);
+        let app_template = templates
+            .get_mut(&app_id)
+            .expect("app module template exists");
+        *app_template = app_template.replacen(&placeholder_call, &preload_call, 1);
     }
 
     let mut generated = BTreeMap::new();
@@ -551,6 +557,22 @@ fn compile_project(
         graph.modules.len(),
         css_build.stylesheets.len(),
     ))
+}
+
+fn delivery_mode_name(mode: crate::config::DeliveryMode) -> &'static str {
+    match mode {
+        crate::config::DeliveryMode::Adaptive => "adaptive",
+        crate::config::DeliveryMode::Eager => "eager",
+        crate::config::DeliveryMode::Progressive => "progressive",
+    }
+}
+
+fn render_preload_call(lazy_modules: &[String], lazy_stylesheets: &[String], mode: &str) -> String {
+    format!(
+        "\nimport {{ scheduleModulePreloads as __myridScheduleModulePreloads }} from \"{RUNTIME_PLACEHOLDER}\";\n__myridScheduleModulePreloads({},{},\"{mode}\");\n",
+        serde_json::to_string(lazy_modules).expect("serialize lazy module URLs"),
+        serde_json::to_string(lazy_stylesheets).expect("serialize lazy stylesheet URLs"),
+    )
 }
 
 fn placeholder_imports(dependencies: &[DependencyEdge]) -> BTreeMap<String, String> {

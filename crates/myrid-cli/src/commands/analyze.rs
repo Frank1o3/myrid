@@ -84,8 +84,7 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> Result<AnalyzeOpti
                     "unknown analyze option `{value}`; expected `--project PATH`, `--format text|json`, or `--verbose`"
                 ));
             }
-            _ if project_dir.is_none() => project_dir = Some(PathBuf::from(argument)),
-            _ => return Err(USAGE.to_owned()),
+            _ => set_project_path(&mut project_dir, PathBuf::from(argument))?,
         }
     }
     let project_dir = match project_dir {

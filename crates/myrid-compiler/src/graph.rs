@@ -24,6 +24,7 @@ pub(crate) struct ProjectGraph {
     pub(crate) root: PathBuf,
     pub(crate) entrypoints: BTreeMap<String, String>,
     pub(crate) modules: BTreeMap<String, SourceModule>,
+    pub(crate) analysis_dependencies: BTreeMap<String, Vec<String>>,
     pub(crate) stylesheets: BTreeMap<String, crate::css::StylesheetSource>,
     pub(crate) unused_modules: Vec<String>,
 }
@@ -132,6 +133,7 @@ fn build_graph_inner(
         root: project.root_path.clone(),
         entrypoints,
         modules: BTreeMap::new(),
+        analysis_dependencies: BTreeMap::new(),
         stylesheets: BTreeMap::new(),
         unused_modules: Vec::new(),
     };
@@ -207,6 +209,7 @@ fn visit_module(
     );
 
     let mut dependencies = Vec::with_capacity(references.len() + 1);
+    let mut analysis_dependencies = Vec::new();
     for reference in references {
         if reference.type_only {
             if reference.specifier.ends_with(".css") {
@@ -221,17 +224,24 @@ fn visit_module(
                 {
                     issues.record(&id, path, error)?;
                 }
-            } else if !is_first_party_specifier(&reference.specifier)
-                && let Err(error) = resolve_module_import(
+            } else if !is_first_party_specifier(&reference.specifier) {
+                match resolve_module_import(
                     &graph.root,
                     path,
                     &reference.specifier,
                     &reference.span,
                     graph.modules[&id].source.as_str(),
                     true,
-                )
-            {
-                issues.record(&id, path, error)?;
+                ) {
+                    Ok(resolved) if !issues.strict => {
+                        match visit_module(graph, &resolved, issues) {
+                            Ok(target) => analysis_dependencies.push(target),
+                            Err(error) => issues.record(&id, path, error)?,
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(error) => issues.record(&id, path, error)?,
+                }
             }
             continue;
         }
@@ -350,6 +360,11 @@ fn visit_module(
         .get_mut(&id)
         .expect("the source module was inserted before following its imports")
         .dependencies = dependencies;
+    if !analysis_dependencies.is_empty() {
+        graph
+            .analysis_dependencies
+            .insert(id.clone(), analysis_dependencies);
+    }
     Ok(id)
 }
 
